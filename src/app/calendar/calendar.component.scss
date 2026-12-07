@@ -38,7 +38,8 @@
 .cal-weekday-row,
 .cal-week-row {
   display: grid;
-  grid-template-columns: repeat(7, 1fr);
+  // minmax(0, ...): a long session name must not widen its column (a plain 1fr grows to fit its content).
+  grid-template-columns: repeat(7, minmax(0, 1fr));
 }
 
 .cal-weekday {
@@ -53,6 +54,7 @@
 }
 
 .cal-day {
+  min-width: 0;
   min-height: 96px;
   padding: 6px;
   border-right: 1px solid var(--color-border);
@@ -99,6 +101,7 @@
 }
 
 .cal-chip {
+  min-width: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -129,6 +132,8 @@
 }
 
 .cal-chip__label {
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

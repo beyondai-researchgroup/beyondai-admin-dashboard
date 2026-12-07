@@ -51,7 +51,7 @@
                 [cdkDragData]="entry"
                 (click)="openSession(entry, $event)"
               >
-                <span class="cal-chip__label">{{ entry.label ?? ('CALENDAR.UNTITLED' | translate) }}</span>
+                <span class="cal-chip__label" [title]="entry.label ?? ''">{{ entry.label ?? ('CALENDAR.UNTITLED' | translate) }}</span>
                 @if (hasBooking(entry)) {
                   <span class="cal-chip__booking" [title]="'CALENDAR.BOOKING_HINT' | translate: { booked: entry.bookingBookedCount ?? 0, places: entry.bookingPlaces ?? 0 }">
                     {{ entry.bookingBookedCount ?? 0 }}/{{ entry.bookingPlaces ?? 0 }}
