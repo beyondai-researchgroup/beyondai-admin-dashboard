@@ -103,9 +103,12 @@ export class BookingComponent {
     return [{ value: '', label: this.translate.instant('BOOKING_ADMIN.FILTER_ALL') }, ...this.tasks().map((t) => ({ value: String(t.id), label: t.name }))];
   });
 
-  /** Slots grouped by day, past ones hidden unless asked for. */
+  /** What the page lists and counts: past slots only when asked for. */
+  private readonly visibleSlots = computed(() => (this.data()?.slots ?? []).filter((s) => this.showPast() || !s.past));
+
+  /** Slots grouped by day. */
   readonly days = computed(() => {
-    const slots = (this.data()?.slots ?? []).filter((s) => this.showPast() || !s.past);
+    const slots = this.visibleSlots();
     const byDate = new Map<string, BookingSlotRow[]>();
     for (const s of slots) {
       const list = byDate.get(s.date) ?? [];
@@ -116,7 +119,7 @@ export class BookingComponent {
   });
 
   readonly totals = computed(() => {
-    const slots = this.data()?.slots ?? [];
+    const slots = this.visibleSlots();
     return {
       slots: slots.length,
       places: slots.reduce((n, s) => n + s.capacity, 0),

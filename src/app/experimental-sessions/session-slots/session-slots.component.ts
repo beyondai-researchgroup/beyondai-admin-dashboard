@@ -1,6 +1,6 @@
 import { Component, DestroyRef, HostListener, computed, inject, input, output, signal } from '@angular/core';
 import { DatePipe } from '@angular/common';
-import { RouterLink } from '@angular/router';
+import { Router, RouterLink } from '@angular/router';
 import { TranslateModule, TranslateService } from '@ngx-translate/core';
 import { FormsModule } from '@angular/forms';
 import { LoadingSpinnerComponent } from '../../shared/loading-spinner/loading-spinner.component';
@@ -35,6 +35,7 @@ type Banner = { kind: 'ok' | 'warn'; key: string; params: Record<string, number>
 })
 export class SessionSlotsComponent {
   private api = inject(AdminApiService);
+  private router = inject(Router);
   private translate = inject(TranslateService);
   private destroyRef = inject(DestroyRef);
 
@@ -369,6 +370,21 @@ export class SessionSlotsComponent {
     await this.runOn(s, () => this.api.deleteSessionSlot(s.id));
     this.banner.set(null);
     await this.reloadSlots();
+  }
+
+  /** A slot for self-booking that nobody took: deleted here the same way as on the Booking page. */
+  async removeBooking(s: SessionSlot): Promise<void> {
+    if (s.bookingSlotId == null || !confirm(this.translate.instant('SESSION_SLOTS.DELETE_BOOKING_CONFIRM'))) return;
+    const res = await this.runOn(s, () => this.api.deleteBookingSlot(this.researchId(), s.bookingSlotId!));
+    if (!res) return;
+    if (!res.ok) alert(this.translate.instant(res.error === 'HAS_RESERVATIONS' ? 'BOOKING_ADMIN.ERR_HAS_RESERVATIONS' : 'SESSION_SLOTS.ERR_GENERIC'));
+    this.banner.set(null);
+    try {
+      await this.reloadSlots();
+    } catch {
+      // the day made only for booking slots goes away together with its last one
+      await this.router.navigate(['/experimental-sessions']);
+    }
   }
 
   errorKey(code: string | null): string {

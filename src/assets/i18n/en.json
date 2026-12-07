@@ -2569,6 +2569,7 @@
     "SKIP_BOOKED": "Skip those already booked and create it",
     "EDIT": "Edit",
     "DELETE": "Delete",
+    "DELETE_BOOKING_CONFIRM": "Delete this booking slot? Participants will no longer see it.",
     "DELETE_CONFIRM": "Delete this appointment? The Google Calendar invitation is cancelled.",
     "OPEN_CALENDAR": "Calendar",
     "NO_LINK": "No link added yet",

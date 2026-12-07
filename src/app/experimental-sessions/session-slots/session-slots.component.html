@@ -56,6 +56,11 @@
               <a class="btn-ghost btn-ghost--small slot-link" routerLink="/booking" [title]="'SESSION_SLOTS.MANAGED_ON_BOOKING' | translate">
                 {{ 'SESSION_SLOTS.BOOKING_BADGE' | translate }}
               </a>
+              @if (canWrite() && !s.attendees.length) {
+                <button type="button" class="btn-ghost btn-ghost--small slot-delete" [disabled]="busySlot() === s.id" (click)="removeBooking(s)">
+                  {{ 'SESSION_SLOTS.DELETE' | translate }}
+                </button>
+              }
             } @else if (canWrite()) {
               <button type="button" class="btn-ghost btn-ghost--small" (click)="openEdit(s)">{{ 'SESSION_SLOTS.EDIT' | translate }}</button>
               <button type="button" class="btn-ghost btn-ghost--small slot-delete" [disabled]="busySlot() === s.id" (click)="remove(s)">

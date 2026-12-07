@@ -2569,6 +2569,7 @@
     "SKIP_BOOKED": "Preskoči već zakazane i napravi termin",
     "EDIT": "Izmeni",
     "DELETE": "Obriši",
+    "DELETE_BOOKING_CONFIRM": "Obrisati ovaj termin za zakazivanje? Ispitanici ga više neće videti.",
     "DELETE_CONFIRM": "Obrisati ovaj termin? Poziv u Google kalendaru se otkazuje.",
     "OPEN_CALENDAR": "Kalendar",
     "NO_LINK": "Link još nije dodat",

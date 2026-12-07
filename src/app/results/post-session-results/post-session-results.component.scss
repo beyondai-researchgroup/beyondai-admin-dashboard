@@ -80,7 +80,7 @@ thead .accent-col { color: var(--color-text); }
 
 .pr-chip { color: var(--color-text); background: var(--color-surface-alt); }
 
-.mode-chip--REPORT { color: var(--color-text); background: var(--color-surface-alt); }
-.mode-chip--HYBRID { color: var(--color-accent); border-color: var(--color-accent); background: color-mix(in srgb, var(--color-accent) 12%, transparent); }
-.mode-chip--AI { color: var(--color-accent); border-color: var(--color-border); }
+.mode-chip--REPORT { color: var(--color-accent-dim); border-color: var(--color-accent); background: color-mix(in srgb, var(--color-accent) 12%, transparent); }
+.mode-chip--HYBRID { color: var(--color-on-accent); border-color: var(--color-accent-dim); background: var(--color-accent-dim); }
+.mode-chip--AI { color: var(--color-accent-dim); border-style: dashed; border-color: var(--color-accent); }
 .mode-chip--INTRO { color: var(--color-muted); font-weight: 600; }

@@ -29,5 +29,7 @@
   border-radius: 999px;
   color: var(--color-text-secondary);
 
-  &--REPORT { color: var(--color-accent); border-color: var(--color-accent); }
+  &--REPORT { color: var(--color-accent-dim); border-color: var(--color-accent); background: color-mix(in srgb, var(--color-accent) 12%, transparent); }
+  &--HYBRID { color: var(--color-on-accent); border-color: var(--color-accent-dim); background: var(--color-accent-dim); }
+  &--AI { color: var(--color-accent-dim); border-style: dashed; border-color: var(--color-accent); }
 }
