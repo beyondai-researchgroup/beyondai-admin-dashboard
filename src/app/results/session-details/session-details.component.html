@@ -1,0 +1,57 @@
+<a class="btn-ghost back-btn" routerLink="/results/sessions" data-testid="back-to-list">
+  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+  {{ 'RESULTS_SESSIONS.BACK' | translate }}
+</a>
+
+@if (loading() && !timeline()) {
+  <app-loading-spinner></app-loading-spinner>
+} @else if (failed() || !timeline()) {
+  <p class="field-error">{{ 'RESULTS_SESSIONS.LOAD_ERROR' | translate }}</p>
+} @else {
+  @if (timeline(); as t) {
+  <div class="page-header">
+    <h2>{{ t.participantId }}@if (t.participantCode) { <small class="code"> · {{ t.participantCode }}</small> }</h2>
+    <p class="meta">
+      @if (t.groupName) { <span>{{ 'RESULTS_SESSIONS.COL_GROUP' | translate }}: <strong>{{ t.groupName }}</strong></span> }
+      @if (t.excluded) { <span class="excluded">{{ 'RESULTS_SESSIONS.EXCLUDED' | translate }}</span> }
+      <a [routerLink]="['/protocol-participants', t.participantId]">{{ 'RESULTS_SESSIONS.OPEN_PARTICIPANT' | translate }}</a>
+    </p>
+  </div>
+
+  @if (!sessions().length) {
+    <div class="empty-state">{{ 'RESULTS_SESSIONS.NO_SESSIONS' | translate }}</div>
+  } @else {
+    <div class="session-switch" data-testid="session-switch">
+      <span class="field-label">{{ 'RESULTS_SESSIONS.CHOOSE_SESSION' | translate }}</span>
+      <div class="segmented-control" role="group">
+        @for (s of sessions(); track s.sessionId) {
+          <input type="radio" [id]="'ss-' + s.sessionId" name="ss" [checked]="current()?.sessionId === s.sessionId" (change)="select(s.sessionId)" />
+          <label [for]="'ss-' + s.sessionId">{{ s.order }}. {{ conditionLabel(s.sessionId) }}</label>
+        }
+      </div>
+    </div>
+
+    @if (current(); as s) {
+      <section class="block">
+        <h3>{{ 'RESULTS_SESSIONS.SESSION_RESULT' | translate }}
+          <small class="code">{{ s.order }}. {{ conditionLabel(s.sessionId) }}@if (s.prLabel) { · {{ s.prLabel }} }</small>
+        </h3>
+        @if (s.result) {
+          <app-session-result [result]="s.result" [finished]="s.state === 'FINISHED'"></app-session-result>
+        } @else {
+          <p class="field-hint">{{ 'PROTOCOL_PROGRESS.LAB_STATE_' + s.state | translate }}</p>
+        }
+      </section>
+
+      <section class="block">
+        <h3>{{ 'RESULTS_SESSIONS.EEG' | translate }}</h3>
+        @if (s.result?.eeg) {
+          <app-eeg-session-view [participantId]="t.participantId" [sessionId]="s.sessionId" [reloadKey]="0"></app-eeg-session-view>
+        } @else {
+          <p class="field-hint">{{ 'RESULTS_SESSIONS.NO_EEG' | translate }}</p>
+        }
+      </section>
+    }
+  }
+}
+}

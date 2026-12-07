@@ -162,6 +162,17 @@
 
         <div class="field-group">
           <label class="field-label">
+            {{ 'TASK_CONFIG.GENERIC_TASK_SUBMISSION_LABEL' | translate }}
+            <app-help-icon [title]="'TASK_CONFIG.GENERIC_TASK_SUBMISSION_LABEL' | translate">
+              <p>{{ 'TASK_CONFIG.GENERIC_TASK_SUBMISSION_HINT' | translate }}</p>
+            </app-help-icon>
+          </label>
+          <app-select [options]="submissionTypeOptions()" [value]="builderSubmissionType()" (valueChange)="builderSubmissionType.set($any($event))"></app-select>
+        </div>
+
+        @if (builderSubmissionType() === 'FILE') {
+        <div class="field-group">
+          <label class="field-label">
             {{ 'TASK_CONFIG.GENERIC_TASK_FILE_TYPES_LABEL' | translate }}
             <app-help-icon [title]="'TASK_CONFIG.GENERIC_TASK_FILE_TYPES_LABEL' | translate">
               <p>{{ 'TASK_CONFIG.GENERIC_TASK_FILE_TYPES_HINT' | translate }}</p>
@@ -191,6 +202,7 @@
             <span>{{ 'TASK_CONFIG.GENERIC_TASK_ALLOW_MULTIPLE_LABEL' | translate }}</span>
           </label>
         </div>
+        }
 
         <div class="form-actions">
           <button type="button" class="btn-primary form-submit" [disabled]="builderSaving() || !builderTitle().trim()" (click)="saveTask()">

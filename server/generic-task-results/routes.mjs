@@ -46,7 +46,7 @@ router.get('/:researchId/submissions', async (req, res) => {
   try {
     const sql = getDb();
     const subs = await sql`
-      SELECT s."Id", p."ParticipantId", t."Title" AS "TaskTitle", s."IsTimedOut", s."SubmittedAt"
+      SELECT s."Id", p."ParticipantId", t."Title" AS "TaskTitle", t."SubmissionType", s."IsTimedOut", s."SubmittedAt", s."TextAnswer", s."LinkUrl"
       FROM "GenericTaskSubmission" s
       JOIN "Participant" p ON p."Guid" = s."ParticipantGuid"
       JOIN "GenericTask" t ON t."Id" = s."GenericTaskId"
@@ -74,6 +74,9 @@ router.get('/:researchId/submissions', async (req, res) => {
         submissionId: s.Id,
         participantId: s.ParticipantId,
         taskTitle: s.TaskTitle,
+        submissionType: s.SubmissionType ?? 'FILE',
+        textAnswer: s.TextAnswer ?? null,
+        linkUrl: s.LinkUrl ?? null,
         isTimedOut: s.IsTimedOut,
         submittedAt: s.SubmittedAt,
         files: filesBySubmission.get(s.Id) ?? [],
@@ -120,7 +123,8 @@ router.get('/:researchId/submissions/:submissionId/files/:fileId/download', asyn
   }
 });
 
-// Streams every participant's submitted files as one .zip, one folder per ParticipantId. Reads
+// Streams every participant's submission as one .zip, one folder per ParticipantId: the uploaded files, plus odgovor.txt for a text answer
+// and link.txt for a link. Reads
 // every file's bytes into memory up front (same as every other BYTEA download in this app — no
 // streaming-from-Postgres precedent exists here) then pipes them into the archive as it's built.
 router.get('/:researchId/submissions/export-zip', async (req, res) => {
@@ -141,7 +145,13 @@ router.get('/:researchId/submissions/export-zip', async (req, res) => {
       WHERE p."ResearchId" = ${id}
       ORDER BY p."ParticipantId", f."UploadedAt"
     `;
-    if (!rows.length) {
+    const answers = await sql`
+      SELECT p."ParticipantId", s."TextAnswer", s."LinkUrl"
+      FROM "GenericTaskSubmission" s JOIN "Participant" p ON p."Guid" = s."ParticipantGuid"
+      WHERE p."ResearchId" = ${id} AND (s."TextAnswer" IS NOT NULL OR s."LinkUrl" IS NOT NULL)
+      ORDER BY p."ParticipantId"
+    `;
+    if (!rows.length && !answers.length) {
       res.status(404).json({ error: 'NO_SUBMISSIONS' });
       return;
     }
@@ -168,6 +178,12 @@ router.get('/:researchId/submissions/export-zip', async (req, res) => {
       const entryName = n === 1 ? `${folder}/${base}` : `${folder}/${n}-${base}`;
       const bytes = r.StorageKey ? await r2.getObject(r.StorageKey) : Buffer.from(r.FileContent);
       archive.append(bytes, { name: entryName });
+    }
+
+    for (const a of answers) {
+      const folder = safeSegment(a.ParticipantId);
+      if (a.TextAnswer != null) archive.append(Buffer.from(a.TextAnswer, 'utf8'), { name: `${folder}/odgovor.txt` });
+      if (a.LinkUrl != null) archive.append(Buffer.from(a.LinkUrl, 'utf8'), { name: `${folder}/link.txt` });
     }
 
     await archive.finalize();

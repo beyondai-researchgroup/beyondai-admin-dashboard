@@ -1,0 +1,49 @@
+<button type="button" class="btn-ghost guide-toggle" (click)="toggle()">
+  {{ (open() ? 'RESEARCH_DESIGN.GUIDE_CLOSE' : 'RESEARCH_DESIGN.GUIDE_OPEN') | translate }}
+</button>
+
+@if (open()) {
+  <div class="guide-card">
+    <p class="field-hint guide-intro">{{ 'RESEARCH_DESIGN.GUIDE_INTRO' | translate }}</p>
+
+    @if (steps().length) {
+      <ol class="guide-trail">
+        @for (s of steps(); track i; let i = $index) {
+          <li>
+            <span class="guide-trail__q">{{ 'RESEARCH_DESIGN.GUIDE_Q.' + s.question | translate }}</span>
+            <span class="guide-trail__a">{{ 'RESEARCH_DESIGN.GUIDE_A_' + (s.answer ? 'YES' : 'NO') + '.' + s.question | translate }}</span>
+          </li>
+        }
+      </ol>
+    }
+
+    @if (question(); as q) {
+      <div class="guide-question">
+        <p class="guide-question__text">{{ 'RESEARCH_DESIGN.GUIDE_Q.' + q | translate }}</p>
+        <p class="field-hint">{{ 'RESEARCH_DESIGN.GUIDE_QH.' + q | translate }}</p>
+        <div class="guide-actions">
+          <button type="button" class="btn-primary guide-btn" (click)="answer(true)">{{ 'RESEARCH_DESIGN.GUIDE_A_YES.' + q | translate }}</button>
+          <button type="button" class="btn-ghost guide-btn" (click)="answer(false)">{{ 'RESEARCH_DESIGN.GUIDE_A_NO.' + q | translate }}</button>
+          @if (steps().length) {
+            <button type="button" class="btn-ghost guide-btn" (click)="back()">{{ 'RESEARCH_DESIGN.GUIDE_BACK' | translate }}</button>
+          }
+        </div>
+      </div>
+    }
+
+    @if (outcome(); as o) {
+      <div class="guide-result">
+        <h4 class="guide-result__title">{{ 'RESEARCH_DESIGN.GUIDE_RESULT.' + o + '.TITLE' | translate }}</h4>
+        <p class="guide-result__text">{{ 'RESEARCH_DESIGN.GUIDE_RESULT.' + o + '.TEXT' | translate }}</p>
+        <div class="guide-actions">
+          <button type="button" class="btn-primary guide-btn" (click)="apply()">{{ 'RESEARCH_DESIGN.GUIDE_APPLY' | translate }}</button>
+          <button type="button" class="btn-ghost guide-btn" (click)="back()">{{ 'RESEARCH_DESIGN.GUIDE_BACK' | translate }}</button>
+          <button type="button" class="btn-ghost guide-btn" (click)="restart()">{{ 'RESEARCH_DESIGN.GUIDE_RESTART' | translate }}</button>
+        </div>
+        @if (applied()) {
+          <p class="field-success">{{ 'RESEARCH_DESIGN.GUIDE_APPLIED' | translate }}</p>
+        }
+      </div>
+    }
+  </div>
+}

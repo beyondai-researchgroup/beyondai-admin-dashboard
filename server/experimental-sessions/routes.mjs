@@ -13,6 +13,8 @@ import { decrypt } from '../calendar/tokenCrypto.mjs';
 import { notifyResearchMembers } from '../notifications/create.mjs';
 import { hasMinRole } from '../roles.mjs';
 import { loadWorkEvents, loadMembers, effectiveGroup, workForSession } from './members.mjs';
+import { syncSlotMembership } from '../session-slots/membership.mjs';
+import { reconcileBooking } from '../booking/mirror.mjs';
 
 const router = Router();
 router.use(requireAuth);
@@ -117,16 +119,29 @@ async function loadOwnedSession(req, res, sql, id) {
   return rows[0];
 }
 
+/** True when the day holds slots that participants book themselves (they are managed on the Booking page). */
+async function hasBookingMirrors(sql, sessionId) {
+  return (await sql`SELECT 1 FROM "SessionSlot" WHERE "ExperimentalSessionId" = ${sessionId} AND "BookingSlotId" IS NOT NULL LIMIT 1`).length > 0;
+}
+
 router.get('/', async (req, res) => {
   const researchId = scopeGuard(req, res, req.query.researchId);
   if (researchId === undefined) return;
 
   try {
     const sql = getDb();
+    // Slots that participants book themselves get their day and mirror before the list is read (every research when none is picked).
+    const mirrorIds = researchId != null ? [researchId] : (await sql`SELECT DISTINCT "ResearchId" FROM "BookingSlot"`).map((r) => r.ResearchId);
+    for (const id of mirrorIds) await reconcileBooking(sql, id).catch((err) => console.error('[booking] mirror sync failed:', err));
     const rows = await sql`
       SELECT es.*,
              (SELECT COUNT(*)::int FROM "ParticipantSession" ps WHERE ps."ExperimentalSessionId" = es."Id") AS "ParticipantSessionCount",
-             (SELECT COUNT(*)::int FROM "SessionSlot" sl WHERE sl."ExperimentalSessionId" = es."Id") AS "SlotCount"
+             (SELECT COUNT(*)::int FROM "SessionSlot" sl WHERE sl."ExperimentalSessionId" = es."Id") AS "SlotCount",
+             (SELECT COUNT(*)::int FROM "SessionSlot" sl WHERE sl."ExperimentalSessionId" = es."Id" AND sl."BookingSlotId" IS NOT NULL) AS "BookingSlotCount",
+             (SELECT COUNT(*)::int FROM "SessionSlotAttendee" a JOIN "SessionSlot" sl ON sl."Id" = a."SlotId"
+                WHERE sl."ExperimentalSessionId" = es."Id" AND sl."BookingSlotId" IS NOT NULL) AS "BookingBookedCount",
+             (SELECT COALESCE(SUM(b."Capacity"), 0)::int FROM "SessionSlot" sl JOIN "BookingSlot" b ON b."Id" = sl."BookingSlotId"
+                WHERE sl."ExperimentalSessionId" = es."Id") AS "BookingPlaces"
       FROM "ExperimentalSession" es
       WHERE (${researchId}::int IS NULL OR es."ResearchId" = ${researchId})
       ORDER BY es."SessionDate" DESC, es."Id" DESC
@@ -152,6 +167,9 @@ router.get('/', async (req, res) => {
         createdAt: r.CreatedAt,
         participantSessionCount: r.ParticipantSessionCount,
         slotCount: r.SlotCount,
+        bookingSlotCount: r.BookingSlotCount,
+        bookingBookedCount: r.BookingBookedCount,
+        bookingPlaces: r.BookingPlaces,
         memberCount: members.size,
       });
     }
@@ -287,8 +305,13 @@ router.get('/:id/work', async (req, res) => {
     if (!session) return;
     const groups = await sql`SELECT "Id","Name" FROM "ResearchGroup" WHERE "ResearchId" = ${session.ResearchId}`;
     const events = await loadWorkEvents(sql, session.ResearchId);
-    res.json(workForSession(session, events, groups).map((e) => ({
-      participantId: e.participantId, code: e.code, groupName: e.groupName, taskName: e.taskName, kind: e.kind,
+    // People who already sit in a termin of this session are shown under that termin; this list keeps only the others.
+    await syncSlotMembership(sql, session.ResearchId);
+    const inSlots = new Set((await sql`
+      SELECT DISTINCT a."ParticipantGuid" FROM "SessionSlotAttendee" a JOIN "SessionSlot" s ON s."Id" = a."SlotId"
+      WHERE s."ExperimentalSessionId" = ${session.Id}`).map((r) => r.ParticipantGuid));
+    res.json(workForSession(session, events, groups).filter((e) => !inSlots.has(e.guid)).map((e) => ({
+      guid: e.guid, participantId: e.participantId, code: e.code, groupName: e.groupName, taskName: e.taskName, kind: e.kind,
       startedAt: e.startedAt, submittedAt: e.submittedAt, status: e.status, durationMin: e.durationMin,
     })));
   } catch (err) {
@@ -409,6 +432,12 @@ router.put('/:id', async (req, res) => {
         return;
       }
       groupId = g;
+    }
+
+    // A day that holds slots participants book themselves is moved on the Booking page (participants were told that date).
+    if ((dateChanged || groupId !== (session.GroupId ?? null)) && (await hasBookingMirrors(sql, id))) {
+      res.status(409).json({ error: 'HAS_BOOKING_SLOTS' });
+      return;
     }
 
     await sql`
@@ -640,6 +669,11 @@ router.delete('/:id', async (req, res) => {
     // and superadmin are unaffected.
     if (!hasMinRole(req.researcher, session.ResearchId, ['OWNER', 'COLLABORATOR'])) {
       res.status(403).json({ error: 'INSUFFICIENT_ROLE' });
+      return;
+    }
+
+    if (await hasBookingMirrors(sql, id)) {
+      res.status(409).json({ error: 'HAS_BOOKING_SLOTS' });
       return;
     }
 

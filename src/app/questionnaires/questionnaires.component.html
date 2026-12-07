@@ -30,6 +30,9 @@
                 @if (q.usedInSteps) {
                   · {{ 'QUESTIONNAIRES.META_IN_PROTOCOL' | translate }}
                 }
+                @if (q.kind === 'INTERVIEW') {
+                  · <span class="kind-badge">{{ 'QUESTIONNAIRES.KIND_INTERVIEW' | translate }}</span>
+                }
               </span>
             </div>
             <div class="q-actions">
@@ -53,6 +56,20 @@
     @if (locked()) {
       <p class="lock-banner">{{ 'QUESTIONNAIRES.LOCKED_BANNER' | translate: { count: responseCount() } }}</p>
     }
+
+    <div class="field-group kind-group">
+      <label class="field-label">{{ 'QUESTIONNAIRES.KIND_LABEL' | translate }}</label>
+      <div class="segmented-control" data-testid="kind-switch">
+        <input type="radio" id="q-kind-survey" name="q-kind" [checked]="!isInterview()" [disabled]="kindLocked()" (change)="setKind('SURVEY')" />
+        <label for="q-kind-survey">{{ 'QUESTIONNAIRES.KIND_SURVEY' | translate }}</label>
+        <input type="radio" id="q-kind-interview" name="q-kind" [checked]="isInterview()" [disabled]="kindLocked()" (change)="setKind('INTERVIEW')" />
+        <label for="q-kind-interview">{{ 'QUESTIONNAIRES.KIND_INTERVIEW' | translate }}</label>
+      </div>
+      <span class="field-hint">{{ (isInterview() ? 'QUESTIONNAIRES.KIND_INTERVIEW_HINT' : 'QUESTIONNAIRES.KIND_SURVEY_HINT') | translate }}</span>
+      @if (kindLocked()) {
+        <span class="field-hint">{{ 'QUESTIONNAIRES.KIND_LOCKED_HINT' | translate }}</span>
+      }
+    </div>
 
     <div class="field-row">
       <div class="field-group">
@@ -86,6 +103,7 @@
                 </div>
               </div>
             } @else {
+            @if (!isInterview()) {
             <div class="item-top">
               <div class="field-group item-type">
                 <label class="field-label">{{ 'QUESTIONNAIRES.TYPE_LABEL' | translate }}</label>
@@ -102,6 +120,7 @@
                 <span class="toggle-label">{{ 'QUESTIONNAIRES.REQUIRED' | translate }}</span>
               </label>
             </div>
+            }
 
             <div class="field-row">
               <div class="field-group">
@@ -180,7 +199,7 @@
     </div>
 
     <div class="add-row">
-      <button type="button" class="btn-ghost add-item-btn" (click)="addItem()">{{ 'QUESTIONNAIRES.ADD_ITEM' | translate }}</button>
+      <button type="button" class="btn-ghost add-item-btn" (click)="addItem()">{{ (isInterview() ? 'QUESTIONNAIRES.ADD_INTERVIEW_QUESTION' : 'QUESTIONNAIRES.ADD_ITEM') | translate }}</button>
       <button type="button" class="btn-ghost add-item-btn" (click)="addHeading()">{{ 'QUESTIONNAIRES.ADD_HEADING' | translate }}</button>
     </div>
 
@@ -207,7 +226,7 @@
   <div class="pv-backdrop" (click)="closePreview()">
     <div class="pv-modal" role="dialog" aria-modal="true" (click)="$event.stopPropagation()">
       <div class="pv-bar">
-        <span class="pv-note">{{ 'QUESTIONNAIRES.PREVIEW_NOTE' | translate }}</span>
+        <span class="pv-note">{{ (isInterview() ? 'QUESTIONNAIRES.PREVIEW_NOTE_INTERVIEW' : 'QUESTIONNAIRES.PREVIEW_NOTE') | translate }}</span>
         <div class="pv-lang">
           <button type="button" class="btn-ghost btn-ghost--small" [class.pv-lang--on]="previewLang() === 'sr'" (click)="previewLang.set('sr')">SR</button>
           <button type="button" class="btn-ghost btn-ghost--small" [class.pv-lang--on]="previewLang() === 'en'" (click)="previewLang.set('en')">EN</button>
@@ -221,7 +240,7 @@
             <h3 class="pv-section">{{ pText(item) }}</h3>
           } @else {
             <div class="pv-card">
-              <span class="pv-question">{{ pText(item) }}@if (item.required) { <span class="pv-req"> *</span> }</span>
+              <span class="pv-question">{{ pText(item) }}@if (item.required && !isInterview()) { <span class="pv-req"> *</span> }</span>
               @switch (item.itemType) {
                 @case ('LIKERT') {
                   <div class="pv-likert">

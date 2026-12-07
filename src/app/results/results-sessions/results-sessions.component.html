@@ -1,0 +1,70 @@
+<div class="page-header">
+  <h2>{{ 'RESULTS_SESSIONS.TITLE' | translate }}</h2>
+  <p>{{ 'RESULTS_SESSIONS.SUBTITLE' | translate }}</p>
+</div>
+
+@if (loading() && !matrix()) {
+  <app-loading-spinner></app-loading-spinner>
+} @else if (failed()) {
+  <p class="field-error">{{ 'COMMON.LOAD_ERROR' | translate }}</p>
+} @else {
+  @if (matrix(); as m) {
+  @if (!m.labDesign) {
+    <p class="field-hint">{{ 'RESULTS_SESSIONS.NOT_LAB' | translate }}</p>
+  } @else {
+    <div class="filters">
+      <div class="segmented-control" role="group" data-testid="condition-filter">
+        <input type="radio" id="cf-all" name="cf" [checked]="conditionFilter() === 'all'" (change)="conditionFilter.set('all')" />
+        <label for="cf-all">{{ 'RESULTS_SESSIONS.ALL' | translate }}</label>
+        @for (c of conditions(); track c) {
+          <input type="radio" [id]="'cf-' + c" name="cf" [checked]="conditionFilter() === c" (change)="conditionFilter.set(c)" />
+          <label [for]="'cf-' + c">{{ conditionLabel(c) }}</label>
+        }
+      </div>
+      <input type="search" class="text-input search" [placeholder]="'RESULTS_SESSIONS.SEARCH' | translate" [ngModel]="search()" (ngModelChange)="search.set($event)" />
+      <label class="toggle-switch">
+        <input type="checkbox" [checked]="onlyFinished()" (change)="onlyFinished.set($any($event.target).checked)" data-testid="only-finished" />
+        <span class="toggle-track"></span>
+        <span class="toggle-label">{{ 'RESULTS_SESSIONS.ONLY_FINISHED' | translate }}</span>
+      </label>
+    </div>
+
+    @if (!rows().length) {
+      <div class="empty-state">{{ 'RESULTS_SESSIONS.NOBODY' | translate }}</div>
+    } @else {
+      <div class="table-wrap">
+        <table class="data-table sessions-table" data-testid="sessions-table">
+          <thead>
+            <tr>
+              <th>{{ 'RESULTS_SESSIONS.COL_PARTICIPANT' | translate }}</th>
+              @if (m.groups.length) { <th>{{ 'RESULTS_SESSIONS.COL_GROUP' | translate }}</th> }
+              <th>{{ 'RESULTS_SESSIONS.COL_SESSION' | translate }}</th>
+              <th>{{ 'RESULTS_SESSIONS.COL_CONDITION' | translate }}</th>
+              <th>{{ 'RESULTS_SESSIONS.COL_RESULT' | translate }}</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (r of rows(); track trackRow(r)) {
+              <tr class="clickable" [attr.data-row]="r.participantId + ':' + r.sessionId" (click)="open(r)">
+                <td><span class="id"><strong>{{ r.participantId }}</strong>@if (r.participantCode) { <small class="code">{{ r.participantCode }}</small> }</span></td>
+                @if (m.groups.length) { <td>{{ r.groupName ?? '-' }}</td> }
+                <td><span class="id"><strong>{{ r.order }}</strong>@if (r.prLabel) { <small class="code">{{ r.prLabel }}</small> }</span></td>
+                <td><span class="cond cond--{{ r.condition }}">{{ conditionLabel(r.condition) }}</span></td>
+                <td class="result-cell">
+                  @if (r.result && (r.state === 'FINISHED' || r.result.decision || r.result.tlx)) {
+                    <app-session-result [result]="r.result" [finished]="r.state === 'FINISHED'" [compact]="true"></app-session-result>
+                  } @else {
+                    <span class="state">{{ 'PROTOCOL_PROGRESS.LAB_STATE_' + r.state | translate }}</span>
+                  }
+                </td>
+                <td class="go"><a class="btn-ghost btn-ghost--small" data-testid="session-details-link" [routerLink]="['/results/sessions', r.participantId]" [queryParams]="{ session: r.sessionId }" (click)="$event.stopPropagation()">{{ 'RESULTS_SESSIONS.DETAILS' | translate }}</a></td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    }
+  }
+}
+}

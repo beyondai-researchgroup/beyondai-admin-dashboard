@@ -267,6 +267,14 @@
       <div class="detail-section">
         <h3 class="detail-section__heading">{{ 'PARTICIPANT_DETAIL.EEG_HEADING' | translate }}</h3>
 
+        @if (eegIsProtocol()) {
+          <div class="eeg-session-tabs" role="tablist" data-testid="eeg-session-tabs">
+            @for (o of eegSessionOptions; track o.id) {
+              <button type="button" role="tab" class="btn-ghost btn-ghost--small" [class.is-active]="eegSessionId() === o.id" [attr.aria-selected]="eegSessionId() === o.id" [attr.data-session]="o.id" (click)="selectEegSession(o.id)">{{ o.key | translate }}</button>
+            }
+          </div>
+        }
+
         @if (eegMeta(); as meta) {
           @if (meta.exists) {
             <p class="eeg-meta">
@@ -278,9 +286,21 @@
                 date: (meta.uploadedAt | date: 'dd.MM.yyyy. HH:mm')
               } }}
             </p>
+            <p class="eeg-meta" data-testid="eeg-source">
+              @if (meta.source === 'AUTO') {
+                {{ 'PARTICIPANT_DETAIL.EEG_SOURCE_AUTO' | translate }}@if (meta.sha256) { <span class="eeg-hash" [title]="meta.sha256">SHA-256 {{ meta.sha256.slice(0, 12) }}…</span> }
+              } @else {
+                {{ 'PARTICIPANT_DETAIL.EEG_SOURCE_MANUAL' | translate }}
+              }
+            </p>
             @if (eegOverallSignalQuality(); as quality) {
               <p class="eeg-meta">
                 {{ 'PARTICIPANT_DETAIL.EEG_SIGNAL_QUALITY_OVERALL' | translate: { quality: (quality | number: '1.0-0') } }}
+              </p>
+            }
+            @if (eegOverallEegQuality(); as eegQuality) {
+              <p class="eeg-meta">
+                {{ 'PARTICIPANT_DETAIL.EEG_EEG_QUALITY_OVERALL' | translate: { quality: (eegQuality | number: '1.0-0') } }}
               </p>
             }
 
@@ -297,6 +317,38 @@
             } @else {
               @if (eegInterpretation(); as interp) {
                 @if (interp.recognized) {
+                @if (eegIsProtocol()) {
+                  <app-eeg-session-view [participantId]="participantId" [sessionId]="eegSessionId()" [reloadKey]="eegReloadKey()"></app-eeg-session-view>
+                } @else {
+                @if (eegProtocol(); as pr) {
+                  <h4 class="eeg-subheading">{{ 'PARTICIPANT_DETAIL.EEG_PROTOCOL_HEADING' | translate }}</h4>
+                  <p class="field-hint">{{ 'PARTICIPANT_DETAIL.EEG_PROTOCOL_HINT' | translate: { quality: (interp.hasEegQuality ? (pr.minEegQuality ?? 90) + '% (EEG Quality)' : pr.minSignalQuality + ' (' + ('PARTICIPANT_DETAIL.EEG_CONTACT_QUALITY' | translate) + ')'), trim: pr.trimSeconds } }}</p>
+                  @if (!pr.baselineComplete) {
+                    <p class="field-hint field-hint--locked">{{ 'PARTICIPANT_DETAIL.EEG_BASELINE_INCOMPLETE' | translate }}</p>
+                  }
+                  <div class="eeg-table-wrap">
+                    <table class="eeg-protocol-table" data-testid="eeg-protocol-table">
+                      <thead>
+                        <tr>
+                          <th>{{ 'PARTICIPANT_DETAIL.EEG_COL_WINDOW' | translate }}</th>
+                          <th>{{ 'PARTICIPANT_DETAIL.EEG_COL_USABLE' | translate }}</th>
+                          <th>{{ 'PARTICIPANT_DETAIL.EEG_COL_PRIMARY' | translate }}</th>
+                          <th>{{ 'PARTICIPANT_DETAIL.EEG_COL_RATIO' | translate }}</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        @for (r of eegProtocolRows(); track r.key) {
+                          <tr [attr.data-window]="r.key">
+                            <td>{{ r.label }}</td>
+                            <td>@if (r.w.usableShare !== null) { {{ r.w.usableShare * 100 | number: '1.0-0' }}% ({{ r.w.usableSamples }}/{{ r.w.samples }}) } @else { - }</td>
+                            <td>@if (r.w.primaryLoad !== null) { {{ r.w.primaryLoad | number: '1.3-3' }} } @else { - }</td>
+                            <td>@if (r.ratio !== null) { {{ r.ratio | number: '1.2-2' }} } @else { - }</td>
+                          </tr>
+                        }
+                      </tbody>
+                    </table>
+                  </div>
+                }
                 <h4 class="eeg-subheading">{{ 'PARTICIPANT_DETAIL.EEG_INDEX_HEADING' | translate }}</h4>
                 <div class="chart-card">
                   <div class="chart-card__canvas-wrap">
@@ -386,6 +438,7 @@
                     </div>
                   </div>
                 </div>
+                }
               } @else {
                 <p class="field-hint field-hint--locked">{{ 'PARTICIPANT_DETAIL.EEG_FORMAT_MISMATCH_HINT' | translate }}</p>
               }

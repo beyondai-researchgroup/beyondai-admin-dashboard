@@ -227,3 +227,17 @@
 .pv-btn--on { background: var(--color-accent); border-color: var(--color-accent); color: var(--color-on-accent); font-weight: 700; }
 .pv-ends { display: flex; justify-content: space-between; gap: 12px; font-size: 12.5px; color: var(--color-muted); }
 .pv-number { max-width: 220px; }
+
+.kind-group {
+  .field-hint { margin-top: 2px; }
+}
+
+.kind-badge {
+  display: inline-block;
+  padding: 1px 8px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--color-accent);
+  border: 1px solid var(--color-accent);
+  border-radius: 999px;
+}

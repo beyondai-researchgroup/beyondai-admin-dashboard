@@ -172,3 +172,40 @@
 .add-step-btn {
   width: auto;
 }
+
+// Code Review, laboratory design: the sequence table (one row per group) and its helper row.
+.lab-sequences { gap: 10px; }
+.latin-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 4px 0 10px; }
+.latin-label { font-size: 13px; font-weight: 600; color: var(--color-text-secondary); }
+.seq-table { display: flex; flex-direction: column; gap: 8px; overflow-x: auto; }
+.seq-head, .seq-row {
+  display: grid;
+  grid-template-columns: minmax(110px, 1fr) minmax(150px, 1.2fr) minmax(130px, 1fr) minmax(130px, 1fr) minmax(130px, 1fr);
+  align-items: center;
+  gap: 10px;
+  min-width: 720px;
+}
+.seq-head { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--color-text-secondary); }
+.seq-select { min-width: 0; }
+.seq-derived { font-size: 14px; color: var(--color-text-secondary); }
+.latin-row .seq-select { width: 170px; }
+.gap-input { max-width: 140px; }
+
+// Material step: the PDF controls.
+.material-pdf { gap: 8px; }
+.material-pdf-name { font-size: 14px; font-weight: 600; }
+.material-pdf-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.material-pdf-upload { position: relative; cursor: pointer; overflow: hidden; }
+.material-pdf-upload input[type='file'] { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+
+// Review queue: one row per PR (position, PR, mode, actions).
+.queue-list { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.queue-row {
+  display: grid;
+  grid-template-columns: 28px minmax(140px, 1fr) minmax(180px, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+}
+.queue-pos { font-weight: 700; color: var(--color-text-secondary); text-align: right; }
+.queue-actions { display: flex; gap: 6px; }
+@media (max-width: 800px) { .queue-row { grid-template-columns: 24px 1fr; } .queue-actions { grid-column: 2; } }

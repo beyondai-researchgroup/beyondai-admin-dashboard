@@ -47,6 +47,33 @@
               </div>
             </div>
 
+            @if ($index > 0) {
+              <div class="field-row condition-row" [attr.data-testid]="'condition-row-' + $index">
+                <div class="field-group">
+                  <label class="field-label">{{ 'DEMOGRAPHIC_QUESTIONS.SHOW_IF_LABEL' | translate }}</label>
+                  <app-select
+                    [options]="conditionQuestionOptions($index)"
+                    [value]="question.condition?.questionKey ?? ''"
+                    (valueChange)="setConditionQuestion($index, $event)"
+                  ></app-select>
+                </div>
+                @if (question.condition) {
+                  <div class="field-group">
+                    <label class="field-label">{{ 'DEMOGRAPHIC_QUESTIONS.SHOW_IF_OPTION_LABEL' | translate }}</label>
+                    <app-select
+                      [options]="conditionOptionOptions($index)"
+                      [value]="question.condition.optionKey"
+                      [placeholder]="'DEMOGRAPHIC_QUESTIONS.SHOW_IF_OPTION_PLACEHOLDER' | translate"
+                      (valueChange)="setConditionOption($index, $event)"
+                    ></app-select>
+                  </div>
+                }
+              </div>
+              @if (!conditionValid($index)) {
+                <span class="field-error condition-warning">{{ 'DEMOGRAPHIC_QUESTIONS.SHOW_IF_INVALID' | translate }}</span>
+              }
+            }
+
             @if (question.type === 'SINGLE_CHOICE') {
               <div cdkDropList class="option-list" (cdkDropListDropped)="dropOption($index, $event)">
                 @for (option of question.options; track $index2; let $index2 = $index) {
@@ -101,6 +128,7 @@
     </button>
 
     <div class="form-actions">
+      <button type="button" class="btn-ghost" data-testid="demographic-preview" [disabled]="!questions().length" (click)="openPreview()">{{ 'QUESTIONNAIRES.PREVIEW' | translate }}</button>
       <button type="button" class="btn-primary form-submit" [disabled]="saving() || !questions().length" (click)="submit()">
         @if (saving()) {
           {{ 'STUDY_CONFIG.SUBMIT_SAVING' | translate }}
@@ -111,11 +139,50 @@
       @if (saved()) {
         <span class="field-success">{{ 'STUDY_CONFIG.SAVED' | translate }}</span>
       }
-      @if (answeredConflict()) {
+      @if (conditionError()) {
+        <span class="field-error">{{ 'DEMOGRAPHIC_QUESTIONS.SHOW_IF_INVALID' | translate }}</span>
+      } @else if (answeredConflict()) {
         <span class="field-error">{{ 'DEMOGRAPHIC_QUESTIONS.ANSWERED_CONFLICT' | translate }}</span>
       } @else if (saveError()) {
         <span class="field-error">{{ 'STUDY_CONFIG.ERROR' | translate }}</span>
       }
+    </div>
+  </div>
+}
+
+@if (previewOpen()) {
+  <div class="pv-backdrop" (click)="closePreview()">
+    <div class="pv-modal" role="dialog" aria-modal="true" data-testid="demographic-preview-modal" (click)="$event.stopPropagation()">
+      <div class="pv-bar">
+        <span class="pv-note">{{ 'QUESTIONNAIRES.PREVIEW_NOTE' | translate }}</span>
+        <div class="pv-lang">
+          <button type="button" class="btn-ghost btn-ghost--small" [class.pv-lang--on]="previewLang() === 'sr'" (click)="previewLang.set('sr')">SR</button>
+          <button type="button" class="btn-ghost btn-ghost--small" [class.pv-lang--on]="previewLang() === 'en'" (click)="previewLang.set('en')">EN</button>
+        </div>
+        <button type="button" class="btn-ghost btn-ghost--small" (click)="closePreview()">{{ 'QUESTIONNAIRES.PREVIEW_CLOSE' | translate }}</button>
+      </div>
+      <div class="pv-body">
+        <h2 class="pv-title">{{ previewLang() === 'sr' ? 'Demografski upitnik' : 'Demographic questionnaire' }}</h2>
+        @for (q of questions(); track qi; let qi = $index) {
+          @if (previewVisible(qi)) {
+          <div class="pv-card">
+            <span class="pv-question">{{ pPrompt(q) }}<span class="pv-req"> *</span></span>
+            @if (q.type === 'SINGLE_CHOICE') {
+              <div class="pv-options">
+                @for (o of q.options; track oi; let oi = $index) {
+                  <button type="button" class="pv-btn" [class.pv-btn--on]="previewPicks()[qi] === oi" (click)="pick(qi, oi)">{{ pOption(o) }}</button>
+                }
+              </div>
+              @if (otherOpen(qi, q)) {
+                <input type="text" class="text-input" maxlength="500" [placeholder]="'QUESTIONNAIRES.PREVIEW_OTHER_PLACEHOLDER' | translate" />
+              }
+            } @else {
+              <textarea class="text-input" rows="3"></textarea>
+            }
+          </div>
+          }
+        }
+      </div>
     </div>
   </div>
 }

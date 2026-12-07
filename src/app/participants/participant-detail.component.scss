@@ -115,3 +115,11 @@ a.calendar-sync-badge { cursor: pointer; }
   gap: 8px;
   justify-content: flex-end;
 }
+
+// Laboratory design: session tabs of the EEG section and the baseline / task table.
+.eeg-session-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.eeg-session-tabs .is-active { border-color: var(--color-accent); color: var(--color-accent); }
+.eeg-table-wrap { overflow-x: auto; margin-bottom: 16px; }
+.eeg-protocol-table { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
+.eeg-protocol-table th, .eeg-protocol-table td { padding: 8px 10px; text-align: left; border-bottom: 1px solid var(--color-border); }
+.eeg-protocol-table th { font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--color-text-secondary); }

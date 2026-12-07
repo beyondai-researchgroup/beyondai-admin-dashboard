@@ -1,0 +1,98 @@
+@if (hasAnything()) {
+  @if (compact()) {
+    <div class="sr-chips" data-testid="session-result-compact">
+      @if (result().decision; as d) {
+        <span class="sr-chip" [class.sr-chip--ok]="d.value === 'Accepted'" [class.sr-chip--bad]="d.value === 'Rejected'" data-testid="sr-decision">{{ decisionKey() | translate }}</span>
+      } @else if (finished()) {
+        <span class="sr-chip sr-chip--warn" data-testid="sr-decision">{{ 'SESSION_RESULT.NO_DECISION' | translate }}</span>
+      }
+      @if (result().reviewMinutes != null) { <span class="sr-chip" data-testid="sr-duration">{{ duration(result().reviewMinutes) }}</span> }
+      @if (result().tlx; as t) {
+        <span class="sr-chip" data-testid="sr-tlx">TLX {{ t.score != null ? (t.score | number: '1.0-1') : '-' }}@if (t.timedOut) { ⏱ }</span>
+      }
+      @if (result().post) { <span class="sr-chip" data-testid="sr-post">{{ 'SESSION_RESULT.POST_DONE' | translate }}</span> }
+      @if (result().chat; as c) { <span class="sr-chip" data-testid="sr-chat">AI: {{ c.user }}</span> }
+      <span class="sr-chip sr-chip--wrap" [class.sr-chip--warn]="eegTone() === 'warn'" [class.sr-chip--ok]="eegTone() === 'ok'" [class.sr-chip--bad]="eegTone() === 'bad'" data-testid="sr-eeg">{{ eegGlance() }}</span>
+    </div>
+  } @else {
+    <div class="sr-card" data-testid="session-result">
+      <div class="sr-grid">
+        <div class="sr-cell">
+          <span class="sr-label">{{ 'SESSION_RESULT.DECISION' | translate }}</span>
+          @if (result().decision; as d) {
+            <span class="sr-value" [class.sr-value--ok]="d.value === 'Accepted'" [class.sr-value--bad]="d.value === 'Rejected'">{{ decisionKey() | translate }}</span>
+            <span class="sr-sub">{{ fmt(d.decidedAt) }}@if (result().reviewMinutes != null) { · {{ 'SESSION_RESULT.REVIEW_TOOK' | translate }} {{ duration(result().reviewMinutes) }} }</span>
+          } @else {
+            <span class="sr-value sr-value--muted">{{ 'SESSION_RESULT.NOT_YET' | translate }}</span>
+          }
+        </div>
+        <div class="sr-cell">
+          <span class="sr-label">NASA-TLX</span>
+          @if (result().tlx; as t) {
+            <span class="sr-value">{{ t.score != null ? (t.score | number: '1.0-1') : '-' }}</span>
+            <span class="sr-sub">{{ (t.kind === 'WEIGHTED' ? 'SESSION_RESULT.TLX_WEIGHTED' : 'SESSION_RESULT.TLX_RAW') | translate }}@if (t.timedOut) { · {{ 'SESSION_RESULT.TIMED_OUT' | translate }} }</span>
+          } @else {
+            <span class="sr-value sr-value--muted">{{ 'SESSION_RESULT.NOT_YET' | translate }}</span>
+          }
+        </div>
+        <div class="sr-cell">
+          <span class="sr-label">{{ 'SESSION_RESULT.POST' | translate }}</span>
+          @if (result().post; as p) {
+            <span class="sr-value">{{ 'SESSION_RESULT.POST_DONE' | translate }}</span>
+            <button type="button" class="btn-ghost btn-ghost--small" data-testid="sr-answers" (click)="answersOpen.set(true)">{{ 'SESSION_RESULT.SHOW_ANSWERS' | translate }}</button>
+          } @else {
+            <span class="sr-value sr-value--muted">{{ 'SESSION_RESULT.NOT_YET' | translate }}</span>
+          }
+        </div>
+        @if (result().chat; as c) {
+          <div class="sr-cell">
+            <span class="sr-label">{{ 'SESSION_RESULT.CHAT' | translate }}</span>
+            <span class="sr-value">{{ c.user }}</span>
+            <span class="sr-sub">{{ 'SESSION_RESULT.CHAT_SUB' | translate: { n: c.assistant } }}</span>
+          </div>
+        }
+      </div>
+
+      @if (result().decision?.comment; as comment) {
+        <p class="sr-comment" data-testid="sr-comment"><span class="sr-label">{{ 'SESSION_RESULT.COMMENT' | translate }}</span> {{ comment }}</p>
+      }
+
+      <div class="sr-eeg" [class.sr-eeg--warn]="eegWarn()" data-testid="sr-eeg-block">
+        <span class="sr-label">EEG</span>
+        @if (result().eeg; as e) {
+          @if (e.state === 'UNREADABLE') {
+            <span class="sr-value sr-value--bad">{{ 'SESSION_RESULT.EEG_UNREADABLE' | translate }}</span>
+          } @else {
+            <span class="sr-sub">{{ 'SESSION_RESULT.EEG_META' | translate: { rows: e.rows, at: fmt(e.uploadedAt) } }} · {{ criterionText() }}</span>
+            <table class="sr-eeg-table">
+              <thead><tr><th>{{ 'SESSION_RESULT.EEG_WINDOW' | translate }}</th><th>{{ 'SESSION_RESULT.EEG_USABLE' | translate }}</th><th>{{ 'SESSION_RESULT.EEG_AVG_Q' | translate }}</th></tr></thead>
+              <tbody>
+                @for (ph of e.baselinePhases ?? []; track ph.phase) {
+                  <tr [attr.data-phase]="ph.phase">
+                    <td>{{ phaseLabel(ph.phase) }}@if (!ph.complete) { <small> ({{ 'SESSION_RESULT.EEG_UNFINISHED' | translate }})</small> }</td>
+                    <td>{{ ph.usableShare != null ? (ph.usableShare | number: '1.0-0') + '%' : '-' }}</td>
+                    <td>{{ ph.avgEegQuality != null ? (ph.avgEegQuality | number: '1.0-0') + '%' : '-' }}</td>
+                  </tr>
+                }
+                @if (e.task; as task) {
+                  <tr class="sr-task-row" data-phase="TASK">
+                    <td>{{ 'SESSION_RESULT.EEG_TASK' | translate }} <small>({{ seconds(task.durationSeconds) }}@if (!task.complete) { , {{ 'SESSION_RESULT.EEG_UNFINISHED' | translate }} })</small></td>
+                    <td>{{ task.usableShare != null ? (task.usableShare | number: '1.0-0') + '%' : '-' }}</td>
+                    <td>{{ task.avgEegQuality != null ? (task.avgEegQuality | number: '1.0-0') + '%' : '-' }}</td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+            @if (e.criterion !== 'EEG_QUALITY') { <p class="sr-sub">{{ 'SESSION_RESULT.EEG_NO_EQ' | translate }}</p> }
+          }
+        } @else {
+          <span class="sr-value" [class.sr-value--bad]="eegWarn()" [class.sr-value--muted]="!eegWarn()">{{ eegChipKey() | translate }}</span>
+        }
+      </div>
+    </div>
+
+    @if (answersOpen() && result().post) {
+      <app-post-session-answers-modal [sessionId]="result().sessionId" [answers]="result().post!.answers" (close)="answersOpen.set(false)"></app-post-session-answers-modal>
+    }
+  }
+}

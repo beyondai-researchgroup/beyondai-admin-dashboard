@@ -1,0 +1,43 @@
+<p class="field-hint section-hint">{{ 'RESEARCH_DESIGN.THREATS_HINT' | translate }}</p>
+
+@if (!store.threats().length) {
+  <div class="empty-state small-empty">{{ 'RESEARCH_DESIGN.THREAT_EMPTY' | translate }}</div>
+}
+
+<div class="item-list">
+  @for (t of store.threats(); track i; let i = $index) {
+    <div class="item-card">
+      <div class="field-row">
+        <div class="field-group role-field">
+          <label class="field-label">{{ 'RESEARCH_DESIGN.THREAT_TYPE' | translate }}</label>
+          <app-select [options]="typeOptions()" [value]="t.validityType" (valueChange)="setType(i, $event)"></app-select>
+        </div>
+        <div class="field-group role-field">
+          <label class="field-label">{{ 'RESEARCH_DESIGN.THREAT_STRATEGY_LABEL' | translate }}</label>
+          <app-select [options]="strategyOptions()" [value]="t.strategy ?? ''" (valueChange)="setStrategy(i, $event)"></app-select>
+        </div>
+      </div>
+      <div class="field-group">
+        <label class="field-label">{{ 'RESEARCH_DESIGN.THREAT_TEXT' | translate }}</label>
+        <input type="text" class="text-input" maxlength="300" [ngModel]="t.threat" (ngModelChange)="store.patchThreat(i, { threat: $event })" />
+      </div>
+      <div class="field-group">
+        <label class="field-label">{{ 'RESEARCH_DESIGN.THREAT_DECISION' | translate }}</label>
+        <textarea class="text-input textarea" rows="2" maxlength="500" [ngModel]="t.decision" (ngModelChange)="store.patchThreat(i, { decision: $event || null })"></textarea>
+      </div>
+      <div class="item-card__foot">
+        @if (t.strategy) {
+          <span class="field-hint">{{ 'RESEARCH_DESIGN.THREAT_STRATEGY_HINT.' + t.strategy | translate }}</span>
+        } @else {
+          <span></span>
+        }
+        <button type="button" class="btn-ghost remove-btn" (click)="store.removeThreat(i)">{{ 'RESEARCH_DESIGN.THREAT_REMOVE' | translate }}</button>
+      </div>
+    </div>
+  }
+</div>
+
+<div class="add-row">
+  <button type="button" class="btn-ghost add-btn" [disabled]="store.threats().length >= 30" (click)="store.addThreat()">{{ 'RESEARCH_DESIGN.THREAT_ADD' | translate }}</button>
+  <button type="button" class="btn-ghost add-btn" [disabled]="store.threats().length >= 30" (click)="addExamples()">{{ 'RESEARCH_DESIGN.THREAT_EXAMPLES' | translate }}</button>
+</div>

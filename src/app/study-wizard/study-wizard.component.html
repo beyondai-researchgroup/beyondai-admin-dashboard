@@ -68,12 +68,13 @@
 
     @case (2) {
       <div class="card">
-        <h3 class="form-heading">{{ 'STUDY_WIZARD.STEP_DESIGN' | translate }}</h3>
-        <p class="field-hint step-hint">{{ 'STUDY_WIZARD.DESIGN_HINT' | translate }}</p>
-        <app-design-type-section></app-design-type-section>
+        <h3 class="form-heading">{{ 'STUDY_WIZARD.STEP_QUESTION' | translate }}</h3>
+        <p class="field-hint step-hint">{{ 'STUDY_WIZARD.QUESTION_HINT' | translate }}</p>
+        <app-question-section></app-question-section>
         <app-design-warnings></app-design-warnings>
         <div class="wizard-actions">
           <button type="button" class="btn-ghost" (click)="back()">{{ 'STUDY_WIZARD.BACK' | translate }}</button>
+          <button type="button" class="btn-ghost" (click)="skipStep()">{{ 'STUDY_WIZARD.SKIP' | translate }}</button>
           <button type="button" class="btn-primary" [disabled]="busy()" (click)="saveAndNext()">
             {{ (busy() ? 'STUDY_WIZARD.WORKING' : 'STUDY_WIZARD.NEXT') | translate }}
           </button>
@@ -88,7 +89,7 @@
         <app-variables-section></app-variables-section>
         <div class="wizard-actions">
           <button type="button" class="btn-ghost" (click)="back()">{{ 'STUDY_WIZARD.BACK' | translate }}</button>
-          <button type="button" class="btn-ghost" (click)="skipVariables()">{{ 'STUDY_WIZARD.SKIP' | translate }}</button>
+          <button type="button" class="btn-ghost" (click)="skipStep()">{{ 'STUDY_WIZARD.SKIP' | translate }}</button>
           <button type="button" class="btn-primary" [disabled]="busy()" (click)="saveAndNext()">
             {{ (busy() ? 'STUDY_WIZARD.WORKING' : 'STUDY_WIZARD.NEXT') | translate }}
           </button>
@@ -98,10 +99,28 @@
 
     @case (4) {
       <div class="card">
+        <h3 class="form-heading">{{ 'STUDY_WIZARD.STEP_DESIGN' | translate }}</h3>
+        <p class="field-hint step-hint">{{ 'STUDY_WIZARD.DESIGN_HINT' | translate }}</p>
+        <app-design-type-section></app-design-type-section>
+        <app-design-warnings></app-design-warnings>
+        <div class="wizard-actions">
+          <button type="button" class="btn-ghost" (click)="back()">{{ 'STUDY_WIZARD.BACK' | translate }}</button>
+          <button type="button" class="btn-primary" [disabled]="busy()" (click)="saveAndNext()">
+            {{ (busy() ? 'STUDY_WIZARD.WORKING' : 'STUDY_WIZARD.NEXT') | translate }}
+          </button>
+        </div>
+      </div>
+    }
+
+    @case (5) {
+      <div class="card">
         <h3 class="form-heading">{{ 'STUDY_WIZARD.STEP_GROUPS' | translate }}</h3>
         @if (!groupsExpected()) {
           <p class="field-hint step-hint">{{ 'STUDY_WIZARD.GROUPS_OPTIONAL_HINT' | translate }}</p>
         }
+        <h3 class="form-heading sub-heading first-sub">{{ 'RESEARCH_DESIGN.SECTION_SAMPLING' | translate }}</h3>
+        <app-sampling-section></app-sampling-section>
+        <h3 class="form-heading sub-heading">{{ 'RESEARCH_DESIGN.SECTION_GROUPS' | translate }}</h3>
         <app-groups-section></app-groups-section>
         <h3 class="form-heading sub-heading">{{ 'RESEARCH_DESIGN.SECTION_TASKS' | translate }}</h3>
         <app-tasks-section></app-tasks-section>
@@ -115,7 +134,23 @@
       </div>
     }
 
-    @case (5) {
+    @case (6) {
+      <div class="card">
+        <h3 class="form-heading">{{ 'STUDY_WIZARD.STEP_THREATS' | translate }}</h3>
+        <p class="field-hint step-hint">{{ 'STUDY_WIZARD.THREATS_HINT' | translate }}</p>
+        <app-threats-section></app-threats-section>
+        <app-design-warnings></app-design-warnings>
+        <div class="wizard-actions">
+          <button type="button" class="btn-ghost" (click)="back()">{{ 'STUDY_WIZARD.BACK' | translate }}</button>
+          <button type="button" class="btn-ghost" (click)="skipStep()">{{ 'STUDY_WIZARD.SKIP' | translate }}</button>
+          <button type="button" class="btn-primary" [disabled]="busy()" (click)="saveAndNext()">
+            {{ (busy() ? 'STUDY_WIZARD.WORKING' : 'STUDY_WIZARD.NEXT') | translate }}
+          </button>
+        </div>
+      </div>
+    }
+
+    @case (7) {
       <div class="card">
         <h3 class="form-heading">{{ 'STUDY_WIZARD.STEP_PROTOCOL' | translate }}</h3>
         <p class="field-hint step-hint">{{ 'STUDY_WIZARD.PROTOCOL_HINT' | translate }}
@@ -129,7 +164,7 @@
       </div>
     }
 
-    @case (6) {
+    @case (8) {
       <div class="card">
         <h3 class="form-heading">{{ 'STUDY_WIZARD.STEP_DONE' | translate }}</h3>
         <p class="field-hint step-hint">{{ 'STUDY_WIZARD.REVIEW_HINT' | translate }}</p>
@@ -140,6 +175,24 @@
             @if (place()) { <p class="review-meta">{{ place() }}</p> }
             @if (form.value.description) { <p class="review-text">{{ form.value.description }}</p> }
           </section>
+
+          @if (design.design().researchQuestion || design.hypotheses().length) {
+            <section class="review-block review-block--wide">
+              <h4 class="review-block__title">{{ 'RESEARCH_DESIGN.SECTION_QUESTION' | translate }} <span class="review-count">{{ design.hypotheses().length }}</span></h4>
+              @if (design.design().researchQuestion) { <p class="review-text">{{ design.design().researchQuestion }}</p> }
+              @if (design.hypotheses().length) {
+                <ul class="review-list">
+                  @for (hy of design.hypotheses(); track $index) {
+                    <li>
+                      <span class="review-role review-role--accent">{{ hy.label }}</span>
+                      <span class="review-list__name">H0: {{ hy.nullText }}</span>
+                      <span class="review-muted review-list__desc">HA: {{ hy.altText }}</span>
+                    </li>
+                  }
+                </ul>
+              }
+            </section>
+          }
 
           <section class="review-block">
             <h4 class="review-block__title">{{ 'RESEARCH_DESIGN.SECTION_DESIGN' | translate }}</h4>
@@ -155,8 +208,8 @@
                 </li>
               }
             </ul>
-            @if (design.design().hypotheses) {
-              <p class="review-quote"><strong>{{ 'RESEARCH_DESIGN.FIELD_HYPOTHESES' | translate }}:</strong> {{ design.design().hypotheses }}</p>
+            @if (design.design().plannedSampleSize) {
+              <p class="review-meta">{{ 'RESEARCH_DESIGN.FIELD_SAMPLE_SIZE' | translate }}: {{ design.design().plannedSampleSize }}</p>
             }
           </section>
 
@@ -197,6 +250,23 @@
               <p class="review-meta">
                 {{ 'RESEARCH_DESIGN.ASSIGN_' + design.design().assignmentMode | translate }}
               </p>
+            } @else {
+              <p class="review-muted">{{ 'STUDY_WIZARD.NONE' | translate }}</p>
+            }
+          </section>
+
+          <section class="review-block">
+            <h4 class="review-block__title">{{ 'RESEARCH_DESIGN.SECTION_THREATS' | translate }} <span class="review-count">{{ design.threats().length }}</span></h4>
+            @if (design.threats().length) {
+              <ul class="review-list">
+                @for (th of design.threats(); track $index) {
+                  <li>
+                    <span class="review-role">{{ 'RESEARCH_DESIGN.VALIDITY.' + th.validityType | translate }}</span>
+                    <span class="review-list__name">{{ th.threat }}</span>
+                    @if (th.strategy) { <span class="review-muted review-list__desc">{{ 'RESEARCH_DESIGN.THREAT_STRATEGY.' + th.strategy | translate }}</span> }
+                  </li>
+                }
+              </ul>
             } @else {
               <p class="review-muted">{{ 'STUDY_WIZARD.NONE' | translate }}</p>
             }

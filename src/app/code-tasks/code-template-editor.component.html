@@ -1,0 +1,130 @@
+<div class="page-header">
+  <a routerLink="/code" class="back-link">{{ 'CODE_TASKS.BACK' | translate }}</a>
+  <h2>{{ 'CODE_TASKS.EDITOR_TITLE' | translate: { name: label() } }}</h2>
+</div>
+
+@if (loading()) {
+  <app-loading-spinner></app-loading-spinner>
+} @else if (loadError()) {
+  <div class="empty-state">{{ 'COMMON.LOAD_ERROR' | translate }}</div>
+} @else {
+  @if (locked()) {
+    <p class="lock-note">{{ 'CODE_TASKS.LOCKED_NOTE' | translate: { count: entryCount() } }}</p>
+  }
+
+  <section class="card block">
+    <h3>{{ 'CODE_TASKS.SECTION_BASICS' | translate }}</h3>
+    <label class="field">
+      <span class="field-label">{{ 'CODE_TASKS.FIELD_LABEL' | translate }}</span>
+      <input type="text" class="text-input" maxlength="150" [disabled]="readOnly()" [value]="label()" (input)="label.set($any($event.target).value)" />
+    </label>
+    <label class="field">
+      <span class="field-label">{{ 'CODE_TASKS.FIELD_PARTICIPANT_TITLE' | translate }}</span>
+      <input type="text" class="text-input" maxlength="200" [disabled]="readOnly()" [value]="title()" (input)="title.set($any($event.target).value)" />
+    </label>
+    <div class="slot-row">
+      @if (groups().length) {
+        <div class="field">
+          <span class="field-label">{{ 'CODE_TASKS.FIELD_GROUP' | translate }}</span>
+          <app-select [options]="groupOptions()" [value]="groupId()" [disabled]="readOnly() || locked()" (valueChange)="groupId.set('' + $event)"></app-select>
+        </div>
+      }
+      @if (tasks().length) {
+        <div class="field">
+          <span class="field-label">{{ 'CODE_TASKS.FIELD_TASK' | translate }}</span>
+          <app-select [options]="taskOptions()" [value]="taskId()" [disabled]="readOnly() || locked()" (valueChange)="taskId.set('' + $event)"></app-select>
+        </div>
+      }
+    </div>
+  </section>
+
+  <section class="card block">
+    <h3>{{ 'CODE_TASKS.SECTION_INSTRUCTIONS' | translate }}</h3>
+    <div class="field">
+      <span class="field-label">{{ 'CODE_TASKS.INSTRUCTIONS_SR' | translate }}</span>
+      <app-rich-text-editor [value]="instructionsSr()" [disabled]="readOnly()" [minHeight]="180" (valueChange)="instructionsSr.set($event)"></app-rich-text-editor>
+    </div>
+    <div class="field">
+      <span class="field-label">{{ 'CODE_TASKS.INSTRUCTIONS_EN' | translate }}</span>
+      <app-rich-text-editor [value]="instructionsEn()" [disabled]="readOnly()" [minHeight]="180" (valueChange)="instructionsEn.set($event)"></app-rich-text-editor>
+    </div>
+  </section>
+
+  <section class="card block">
+    <h3>{{ 'CODE_TASKS.SECTION_STARTER' | translate }}</h3>
+    <p class="muted">{{ 'CODE_TASKS.STARTER_HINT' | translate }}</p>
+    <app-csharp-editor [content]="starterCode()" [readOnly]="readOnly()" (contentChange)="starterCode.set($event)"></app-csharp-editor>
+  </section>
+
+  <section class="card block">
+    <h3>{{ 'CODE_TASKS.SECTION_PROBE' | translate }}</h3>
+    <p class="muted">{{ 'CODE_TASKS.PROBE_HINT' | translate }}</p>
+    <app-csharp-editor [content]="probeCode()" (contentChange)="setProbeCode($event)"></app-csharp-editor>
+    <div class="probe-actions">
+      <button type="button" class="btn-ghost" [disabled]="probeBusy() || starterCode() === probeCode()" (click)="useStarter()">{{ 'CODE_TASKS.PROBE_USE_STARTER' | translate }}</button>
+    </div>
+    @if (probeError(); as err) { <p class="field-error">{{ err }}</p> }
+    <label class="field">
+      <span class="field-label">{{ 'CODE_TASKS.PROBE_STDIN' | translate }}</span>
+      <textarea class="text-input mono" rows="3" [value]="probeStdin()" (input)="probeStdin.set($any($event.target).value)"></textarea>
+    </label>
+    <div class="probe-actions">
+      <button type="button" class="btn-primary" [disabled]="probeBusy()" (click)="probeOnce()">
+        {{ (probeBusy() ? 'CODE_TASKS.PROBE_RUNNING' : 'CODE_TASKS.PROBE_RUN') | translate }}
+      </button>
+    </div>
+    @if (probeRun(); as run) {
+      <div class="probe-row">
+        @if (run.kind === 'compile-error') {
+          <span class="probe-mark bad">{{ 'CODE_TASKS.PROBE_NOTE_compile' | translate }}</span>
+          @for (d of run.diagnostics; track i; let i = $index) { <pre class="probe-pre">{{ d.id }} ({{ d.line }}): {{ d.message }}</pre> }
+        } @else if (run.kind === 'timeout') {
+          <span class="probe-mark bad">{{ 'CODE_TASKS.PROBE_NOTE_timeout' | translate }}</span>
+        } @else if (run.kind === 'failed') {
+          <span class="probe-mark bad">{{ 'CODE_TASKS.VERIFY_FAILED' | translate }}</span>
+        } @else {
+          <span class="probe-mark ok">{{ 'CODE_TASKS.PROBE_RAN' | translate: { ms: run.ms } }}</span>
+        }
+        @if (run.stdOut) { <span class="field-label">{{ 'CODE_TASKS.PROBE_ACTUAL' | translate }}</span><pre class="probe-pre">{{ run.stdOut }}</pre> }
+        @if (run.stdErr) { <pre class="probe-pre">{{ run.stdErr }}</pre> }
+      </div>
+    }
+  </section>
+
+  <section class="card block">
+    <h3>{{ 'CODE_TASKS.SECTION_LIMITS' | translate }}</h3>
+    <div class="limits">
+      <label class="field">
+        <span class="field-label">{{ 'CODE_TASKS.FIELD_TIME_LIMIT' | translate }}</span>
+        <input type="number" min="1" max="60" step="1" class="text-input" [disabled]="readOnly()" [value]="timeLimitSec()" (input)="timeLimitSec.set($any($event.target).value)" />
+      </label>
+      <label class="field">
+        <span class="field-label">{{ 'CODE_TASKS.FIELD_TIMER' | translate }}</span>
+        <input type="number" min="1" max="480" step="1" class="text-input" [disabled]="readOnly()" [value]="timerMinutes()" (input)="timerMinutes.set($any($event.target).value)" />
+        <span class="field-hint">{{ 'CODE_TASKS.FIELD_TIMER_HINT' | translate }}</span>
+      </label>
+      <label class="field">
+        <span class="field-label">{{ 'CODE_TASKS.FIELD_MIN_SUBMIT' | translate }}</span>
+        <input type="number" min="1" max="480" step="1" class="text-input" [disabled]="readOnly()" [value]="minSubmitMinutes()" (input)="minSubmitMinutes.set($any($event.target).value)" />
+        <span class="field-hint">{{ 'CODE_TASKS.FIELD_MIN_SUBMIT_HINT' | translate }}</span>
+      </label>
+    </div>
+    <div class="field-group">
+      <label class="toggle-switch">
+        <input type="checkbox" [disabled]="readOnly()" [checked]="allowPaste()" (change)="allowPaste.set($any($event.target).checked)" />
+        <span class="toggle-track"></span>
+        <span class="toggle-label">{{ 'CODE_TASKS.FIELD_ALLOW_PASTE' | translate }}</span>
+      </label>
+      <span class="field-hint">{{ 'CODE_TASKS.FIELD_ALLOW_PASTE_HINT' | translate }}</span>
+    </div>
+  </section>
+
+  @if (canWrite()) {
+    <div class="save-row">
+      <button type="button" class="btn-primary form-submit" [disabled]="saving() || !label().trim()" (click)="save()">{{ (saving() ? 'CODE_TASKS.SAVING' : 'CODE_TASKS.SAVE') | translate }}</button>
+      @if (message(); as m) {
+        <span [class.field-success]="m.tone === 'ok'" [class.field-error]="m.tone === 'error'">{{ m.text }}</span>
+      }
+    </div>
+  }
+}

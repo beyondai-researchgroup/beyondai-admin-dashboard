@@ -46,6 +46,15 @@ function validateAllowedFileTypes(value) {
   return { ok: true, value: arr };
 }
 
+// What the participant hands in: files (the format selection below), a text answer, a link, or nothing (read and confirm).
+// Must match task-app-andrejkatin/server.mjs.
+export const SUBMISSION_TYPES = ['FILE', 'TEXT', 'LINK', 'NONE'];
+
+function validateSubmissionType(value) {
+  if (value === undefined || value === null || value === '') return { ok: true, value: 'FILE' };
+  return SUBMISSION_TYPES.includes(value) ? { ok: true, value } : { ok: false };
+}
+
 function validateTimerMinutes(value) {
   const n = typeof value === 'string' ? Number(value) : value;
   if (!Number.isInteger(n) || n < MIN_TIMER_MINUTES || n > MAX_TIMER_MINUTES) return null;
@@ -93,6 +102,7 @@ function toListItem(r) {
     timerMinutes: r.TimerMinutes,
     allowedFileTypes: r.AllowedFileTypes ?? [],
     allowMultipleFiles: r.AllowMultipleFiles,
+    submissionType: r.SubmissionType ?? 'FILE',
   };
 }
 
@@ -107,7 +117,7 @@ router.get('/:researchId', async (req, res) => {
   try {
     const sql = getDb();
     const rows = await sql`
-      SELECT "Id", "Title", "InstructionsText", "PdfFilename", "CreatedAt", "TimerMinutes", "AllowedFileTypes", "AllowMultipleFiles"
+      SELECT "Id", "Title", "InstructionsText", "PdfFilename", "CreatedAt", "TimerMinutes", "AllowedFileTypes", "AllowMultipleFiles", "SubmissionType"
       FROM "GenericTask" WHERE "ResearchId" = ${id} ORDER BY "CreatedAt" DESC
     `;
     res.json(rows.map(toListItem));
@@ -205,7 +215,7 @@ router.get('/:researchId/:taskId', async (req, res) => {
   try {
     const sql = getDb();
     const rows = await sql`
-      SELECT "Id", "Title", "InstructionsText", "PdfFilename", "CreatedAt", "TimerMinutes", "AllowedFileTypes", "AllowMultipleFiles"
+      SELECT "Id", "Title", "InstructionsText", "PdfFilename", "CreatedAt", "TimerMinutes", "AllowedFileTypes", "AllowMultipleFiles", "SubmissionType"
       FROM "GenericTask" WHERE "Id" = ${taskId} AND "ResearchId" = ${id} LIMIT 1
     `;
     if (!rows.length) {
@@ -216,7 +226,7 @@ router.get('/:researchId/:taskId', async (req, res) => {
     res.json({
       id: r.Id, title: r.Title, instructionsText: r.InstructionsText, hasPdf: !!r.PdfFilename,
       pdfFilename: r.PdfFilename, createdAt: r.CreatedAt, timerMinutes: r.TimerMinutes,
-      allowedFileTypes: r.AllowedFileTypes ?? [], allowMultipleFiles: r.AllowMultipleFiles,
+      allowedFileTypes: r.AllowedFileTypes ?? [], allowMultipleFiles: r.AllowMultipleFiles, submissionType: r.SubmissionType ?? 'FILE',
     });
   } catch (err) {
     console.error('[generic-tasks] get error:', err);
@@ -261,6 +271,11 @@ router.post('/:researchId', uploadPdf, async (req, res) => {
     return;
   }
   const multiFiles = allowMultipleFiles === 'true' || allowMultipleFiles === true;
+  const submissionType = validateSubmissionType(req.body?.submissionType);
+  if (!submissionType.ok) {
+    res.status(400).json({ error: `submissionType must be one of: ${SUBMISSION_TYPES.join(', ')}` });
+    return;
+  }
 
   try {
     const sql = getDb();
@@ -270,14 +285,14 @@ router.post('/:researchId', uploadPdf, async (req, res) => {
       return;
     }
     const rows = await sql`
-      INSERT INTO "GenericTask" ("ResearchId", "Title", "InstructionsText", "PdfFilename", "PdfContentType", "PdfContent", "PdfSizeBytes", "TimerMinutes", "AllowedFileTypes", "AllowMultipleFiles")
+      INSERT INTO "GenericTask" ("ResearchId", "Title", "InstructionsText", "PdfFilename", "PdfContentType", "PdfContent", "PdfSizeBytes", "TimerMinutes", "AllowedFileTypes", "AllowMultipleFiles", "SubmissionType")
       VALUES (
         ${id}, ${title.trim()}, ${instructionsText?.trim() || null},
         ${file ? file.originalname : null}, ${file ? file.mimetype || null : null},
         ${file ? file.buffer : null}, ${file ? file.size : null},
-        ${minutes}, ${fileTypes.value}, ${multiFiles}
+        ${minutes}, ${fileTypes.value}, ${multiFiles}, ${submissionType.value}
       )
-      RETURNING "Id", "Title", "InstructionsText", "PdfFilename", "CreatedAt", "TimerMinutes", "AllowedFileTypes", "AllowMultipleFiles"
+      RETURNING "Id", "Title", "InstructionsText", "PdfFilename", "CreatedAt", "TimerMinutes", "AllowedFileTypes", "AllowMultipleFiles", "SubmissionType"
     `;
     res.status(201).json(toListItem(rows[0]));
   } catch (err) {
@@ -315,6 +330,11 @@ router.put('/:researchId/:taskId', uploadPdf, async (req, res) => {
     return;
   }
   const multiFiles = allowMultipleFiles === 'true' || allowMultipleFiles === true;
+  const submissionType = validateSubmissionType(req.body?.submissionType);
+  if (!submissionType.ok) {
+    res.status(400).json({ error: `submissionType must be one of: ${SUBMISSION_TYPES.join(', ')}` });
+    return;
+  }
 
   try {
     const sql = getDb();
@@ -331,23 +351,23 @@ router.put('/:researchId/:taskId', uploadPdf, async (req, res) => {
         SET "Title" = ${title.trim()}, "InstructionsText" = ${instructionsText?.trim() || null},
             "PdfFilename" = ${file.originalname}, "PdfContentType" = ${file.mimetype || null},
             "PdfContent" = ${file.buffer}, "PdfSizeBytes" = ${file.size},
-            "TimerMinutes" = ${minutes}, "AllowedFileTypes" = ${fileTypes.value}, "AllowMultipleFiles" = ${multiFiles}
-        WHERE "Id" = ${taskId} RETURNING "Id", "Title", "InstructionsText", "PdfFilename", "CreatedAt", "TimerMinutes", "AllowedFileTypes", "AllowMultipleFiles"
+            "TimerMinutes" = ${minutes}, "AllowedFileTypes" = ${fileTypes.value}, "AllowMultipleFiles" = ${multiFiles}, "SubmissionType" = ${submissionType.value}
+        WHERE "Id" = ${taskId} RETURNING "Id", "Title", "InstructionsText", "PdfFilename", "CreatedAt", "TimerMinutes", "AllowedFileTypes", "AllowMultipleFiles", "SubmissionType"
       `;
     } else if (removingPdf) {
       rows = await sql`
         UPDATE "GenericTask"
         SET "Title" = ${title.trim()}, "InstructionsText" = ${instructionsText?.trim() || null},
             "PdfFilename" = NULL, "PdfContentType" = NULL, "PdfContent" = NULL, "PdfSizeBytes" = NULL,
-            "TimerMinutes" = ${minutes}, "AllowedFileTypes" = ${fileTypes.value}, "AllowMultipleFiles" = ${multiFiles}
-        WHERE "Id" = ${taskId} RETURNING "Id", "Title", "InstructionsText", "PdfFilename", "CreatedAt", "TimerMinutes", "AllowedFileTypes", "AllowMultipleFiles"
+            "TimerMinutes" = ${minutes}, "AllowedFileTypes" = ${fileTypes.value}, "AllowMultipleFiles" = ${multiFiles}, "SubmissionType" = ${submissionType.value}
+        WHERE "Id" = ${taskId} RETURNING "Id", "Title", "InstructionsText", "PdfFilename", "CreatedAt", "TimerMinutes", "AllowedFileTypes", "AllowMultipleFiles", "SubmissionType"
       `;
     } else {
       rows = await sql`
         UPDATE "GenericTask"
         SET "Title" = ${title.trim()}, "InstructionsText" = ${instructionsText?.trim() || null},
-            "TimerMinutes" = ${minutes}, "AllowedFileTypes" = ${fileTypes.value}, "AllowMultipleFiles" = ${multiFiles}
-        WHERE "Id" = ${taskId} RETURNING "Id", "Title", "InstructionsText", "PdfFilename", "CreatedAt", "TimerMinutes", "AllowedFileTypes", "AllowMultipleFiles"
+            "TimerMinutes" = ${minutes}, "AllowedFileTypes" = ${fileTypes.value}, "AllowMultipleFiles" = ${multiFiles}, "SubmissionType" = ${submissionType.value}
+        WHERE "Id" = ${taskId} RETURNING "Id", "Title", "InstructionsText", "PdfFilename", "CreatedAt", "TimerMinutes", "AllowedFileTypes", "AllowMultipleFiles", "SubmissionType"
       `;
     }
     res.json(toListItem(rows[0]));

@@ -68,7 +68,7 @@
                     </span>
                   </div>
                 } @else {
-                  @if (groups().length && questionnaireOptions().length > 1) {
+                  @if (groups().length && questionnaireOptions().length > 1 && !isInterviewStep(step)) {
                     <label class="toggle-switch intro-toggle">
                       <input type="checkbox" [checked]="byGroupMode(step)" [disabled]="isLocked(step) || step.questionnaireId == null" (change)="setByGroup(i, $any($event.target).checked)" />
                       <span class="toggle-track"></span>
@@ -104,7 +104,29 @@
                     </div>
                   }
                 }
-                @if (followsSheets(i)) {
+                @if (isInterviewStep(step)) {
+                  <p class="field-hint" data-testid="interview-hint">{{ 'PROTOCOL.INTERVIEW_HINT' | translate }}</p>
+                  @if (hasLabBefore(i)) {
+                    <div class="field-group">
+                      <label class="field-label">{{ 'PROTOCOL.INTERVIEW_WHEN_LABEL' | translate }}</label>
+                      <app-select
+                        [options]="interviewWhenOptions()"
+                        [value]="step.config.afterReviewSession ?? ''"
+                        [disabled]="isLocked(step)"
+                        (valueChange)="setInterviewWhen(i, $event)"
+                      ></app-select>
+                      <span class="field-hint">{{ 'PROTOCOL.INTERVIEW_WHEN_HINT' | translate }}</span>
+                    </div>
+                  }
+                } @else if (followsLabReview(i)) {
+                  <label class="toggle-switch intro-toggle">
+                    <input type="checkbox" data-testid="on-site-toggle" [checked]="step.config.onSite === true" [disabled]="isLocked(step)" (change)="setOnSite(i, $any($event.target).checked)" />
+                    <span class="toggle-track"></span>
+                    <span class="toggle-label">{{ 'PROTOCOL.ON_SITE' | translate }}</span>
+                  </label>
+                  <p class="field-hint">{{ 'PROTOCOL.ON_SITE_HINT' | translate }}</p>
+                }
+                @if (!isInterviewStep(step) && followsSheets(i)) {
                   <label class="toggle-switch intro-toggle">
                     <input type="checkbox" [checked]="step.config.openImmediately === true" [disabled]="isLocked(step)" (change)="setOpenImmediately(i, $any($event.target).checked)" />
                     <span class="toggle-track"></span>
@@ -127,7 +149,120 @@
                     <a class="step-edit-link" [routerLink]="link">{{ 'PROTOCOL.TASK_SETUP_LINK' | translate }}</a>
                   }
                 </div>
-                @if (step.config.taskKind === 'CODE_REVIEW') {
+                @if (step.config.taskKind === 'CODE_REVIEW' && !isQueue(step)) {
+                  <label class="toggle-switch intro-toggle">
+                    <input type="checkbox" [checked]="isLab(step)" [disabled]="isLocked(step)" (change)="setLabMode(i, $any($event.target).checked)" />
+                    <span class="toggle-track"></span>
+                    <span class="toggle-label">{{ 'PROTOCOL.REVIEW_LAB_MODE' | translate }}</span>
+                  </label>
+                  <p class="field-hint">{{ 'PROTOCOL.REVIEW_LAB_HINT' | translate }}</p>
+                }
+                @if (step.config.taskKind === 'CODE_REVIEW' && !isLab(step)) {
+                  <label class="toggle-switch intro-toggle">
+                    <input type="checkbox" data-testid="review-queue-toggle" [checked]="isQueue(step)" [disabled]="isLocked(step)" (change)="setQueueMode(i, $any($event.target).checked)" />
+                    <span class="toggle-track"></span>
+                    <span class="toggle-label">{{ 'PROTOCOL.REVIEW_QUEUE_MODE' | translate }}</span>
+                  </label>
+                  <p class="field-hint">{{ 'PROTOCOL.REVIEW_QUEUE_MODE_HINT' | translate }}</p>
+                }
+                @if (step.config.taskKind === 'CODE_REVIEW' && isQueue(step)) {
+                  <div class="field-group queue-editor" data-testid="review-queue">
+                    <label class="field-label">{{ 'PROTOCOL.REVIEW_QUEUE' | translate }}</label>
+                    <p class="field-hint">{{ 'PROTOCOL.REVIEW_QUEUE_HINT' | translate }}</p>
+                    @if (!prOptions().length) {
+                      <p class="field-error">{{ 'PROTOCOL.REVIEW_NO_PRS' | translate }}</p>
+                    } @else {
+                      @if (!isLocked(step)) {
+                        <div class="latin-row">
+                          <button type="button" class="btn-ghost btn-ghost--small" data-testid="queue-add-all" (click)="addAllQueuePrs(i)">{{ 'PROTOCOL.REVIEW_QUEUE_ADD_ALL' | translate }}</button>
+                          <button type="button" class="btn-ghost btn-ghost--small" data-testid="queue-alternate" [disabled]="!queueOf(step).length" (click)="alternateQueueModes(i)">{{ 'PROTOCOL.REVIEW_QUEUE_ALTERNATE' | translate }}</button>
+                          <button type="button" class="btn-ghost btn-ghost--small" data-testid="queue-add" [disabled]="queueOf(step).length >= 10" (click)="addQueueItem(i)">{{ 'PROTOCOL.REVIEW_QUEUE_ADD' | translate }}</button>
+                        </div>
+                      }
+                      <div class="queue-list">
+                        @for (q of queueOf(step); track k; let k = $index) {
+                          <div class="queue-row" data-testid="queue-row">
+                            <span class="queue-pos">{{ k + 1 }}</span>
+                            <app-select class="seq-select" [options]="prOptions()" [value]="q.prConfigId" [disabled]="isLocked(step)" (valueChange)="setQueuePr(i, k, $event)"></app-select>
+                            <app-select class="seq-select" [options]="queueModeOptions()" [value]="q.mode" [disabled]="isLocked(step)" (valueChange)="setQueueItemMode(i, k, $event)"></app-select>
+                            @if (!isLocked(step)) {
+                              <span class="queue-actions">
+                                <button type="button" class="btn-ghost btn-ghost--small" [disabled]="k === 0" (click)="moveQueueItem(i, k, -1)">{{ 'PROTOCOL.REVIEW_QUEUE_UP' | translate }}</button>
+                                <button type="button" class="btn-ghost btn-ghost--small" [disabled]="k === queueOf(step).length - 1" (click)="moveQueueItem(i, k, 1)">{{ 'PROTOCOL.REVIEW_QUEUE_DOWN' | translate }}</button>
+                                <button type="button" class="btn-ghost btn-ghost--small" (click)="removeQueueItem(i, k)">{{ 'PROTOCOL.REVIEW_QUEUE_REMOVE' | translate }}</button>
+                              </span>
+                            }
+                          </div>
+                        }
+                      </div>
+                    }
+                  </div>
+                }
+                @if (step.config.taskKind === 'CODE_REVIEW' && isLab(step)) {
+                  <div class="field-group lab-sequences">
+                    <label class="field-label">{{ 'PROTOCOL.REVIEW_SEQUENCES' | translate }}</label>
+                    <p class="field-hint">{{ 'PROTOCOL.REVIEW_SEQUENCES_HINT' | translate }}</p>
+                    @if (!groups().length) {
+                      <p class="field-error">{{ 'PROTOCOL.ERR_SEQUENCE_NO_GROUPS' | translate }}</p>
+                    } @else if (!prOptions().length) {
+                      <p class="field-error">{{ 'PROTOCOL.REVIEW_NO_PRS' | translate }}</p>
+                    } @else {
+                      @if (!isLocked(step)) {
+                        <div class="latin-row">
+                          <span class="latin-label">{{ 'PROTOCOL.REVIEW_LATIN_PR_A' | translate }}</span>
+                          <app-select class="seq-select" [options]="prOptions()" [value]="latinPrA()" (valueChange)="latinPrA.set(+$any($event))"></app-select>
+                          <span class="latin-label">{{ 'PROTOCOL.REVIEW_LATIN_PR_B' | translate }}</span>
+                          <app-select class="seq-select" [options]="prOptions()" [value]="latinPrB()" (valueChange)="latinPrB.set(+$any($event))"></app-select>
+                          <button type="button" class="btn-ghost btn-ghost--small" [disabled]="!latinPrA() || !latinPrB() || latinPrA() === latinPrB()" (click)="fillLatinSquare(i)">
+                            {{ 'PROTOCOL.REVIEW_LATIN_FILL' | translate }}
+                          </button>
+                        </div>
+                      }
+                      <div class="field-group comparison-field">
+                        <label class="field-label">{{ 'PROTOCOL.LAB_COMPARISON' | translate }}</label>
+                        <app-select class="seq-select" [options]="comparisonOptions()" [value]="labComparison(step)" [disabled]="isLocked(step)" (valueChange)="setComparison(i, $event)"></app-select>
+                        <span class="field-hint">{{ 'PROTOCOL.LAB_COMPARISON_HINT' | translate }}</span>
+                      </div>
+                      <div class="seq-table">
+                        <div class="seq-head">
+                          <span>{{ 'PROTOCOL.REVIEW_SEQ_GROUP' | translate }}</span>
+                          <span>{{ 'PROTOCOL.REVIEW_SEQ_FIRST' | translate }}</span>
+                          <span>{{ 'PROTOCOL.REVIEW_SEQ_PR1' | translate }}</span>
+                          <span>{{ 'PROTOCOL.REVIEW_SEQ_SECOND' | translate }}</span>
+                          <span>{{ 'PROTOCOL.REVIEW_SEQ_PR2' | translate }}</span>
+                        </div>
+                        @for (g of groups(); track g.id) {
+                          <div class="seq-row">
+                            <span class="group-mode-name">{{ g.name }}</span>
+                            <app-select class="seq-select" [options]="sequenceModeOptionsFor(step)" [value]="seq(step, g.id).mode" [disabled]="isLocked(step)" (valueChange)="setSeq(i, g.id, { mode: $any($event) })"></app-select>
+                            <app-select class="seq-select" [options]="prOptions()" [value]="seq(step, g.id).pr1" [disabled]="isLocked(step)" (valueChange)="setSeq(i, g.id, { pr1: +$any($event) })"></app-select>
+                            <span class="seq-derived">{{ seq(step, g.id).mode2 ? ('PROTOCOL.REVIEW_MODE.' + seq(step, g.id).mode2 | translate) : '' }}</span>
+                            <app-select class="seq-select" [options]="prOptions()" [value]="seq(step, g.id).pr2" [disabled]="isLocked(step)" (valueChange)="setSeq(i, g.id, { pr2: +$any($event) })"></app-select>
+                          </div>
+                        }
+                      </div>
+                    }
+                  </div>
+                  <div class="field-group">
+                    <label class="field-label">{{ 'PROTOCOL.REVIEW_MIN_GAP' | translate }}</label>
+                    <input type="number" class="text-input gap-input" min="0" max="10080" step="1" [disabled]="isLocked(step)" [ngModel]="step.config.minGapMinutes" (ngModelChange)="setMinGap(i, $event)" />
+                    <span class="field-hint">{{ 'PROTOCOL.REVIEW_MIN_GAP_HINT' | translate }}</span>
+                  </div>
+                  <label class="toggle-switch intro-toggle">
+                    <input type="checkbox" [checked]="step.config.baseline !== false" [disabled]="isLocked(step)" (change)="setReviewConfig(i, { baseline: $any($event.target).checked })" />
+                    <span class="toggle-track"></span>
+                    <span class="toggle-label">{{ 'PROTOCOL.REVIEW_BASELINE' | translate }}</span>
+                  </label>
+                  <p class="field-hint">{{ 'PROTOCOL.REVIEW_BASELINE_HINT' | translate }}</p>
+                  <label class="toggle-switch intro-toggle">
+                    <input type="checkbox" data-testid="lab-intro-toggle" [checked]="step.config.labIntro === true" [disabled]="isLocked(step)" (change)="setReviewConfig(i, { labIntro: $any($event.target).checked })" />
+                    <span class="toggle-track"></span>
+                    <span class="toggle-label">{{ 'PROTOCOL.REVIEW_LAB_INTRO' | translate }}</span>
+                  </label>
+                  <p class="field-hint">{{ 'PROTOCOL.REVIEW_LAB_INTRO_HINT' | translate }}</p>
+                  <p class="field-hint">{{ 'PROTOCOL.REVIEW_LAB_TLX_HINT' | translate }}</p>
+                }
+                @if (step.config.taskKind === 'CODE_REVIEW' && !isLab(step) && !isQueue(step)) {
                   <div class="field-group">
                     <label class="field-label">{{ 'PROTOCOL.REVIEW_DEFAULT_MODE' | translate }}</label>
                     <app-select
@@ -165,6 +300,57 @@
                 }
                 <p class="field-hint">{{ 'PROTOCOL.EXPERIMENT_DESCRIPTION_HINT' | translate }}</p>
               }
+              @case ('MATERIAL') {
+                <div class="field-group">
+                  <label class="field-label">{{ 'PROTOCOL.MATERIAL_VIDEO_URL' | translate }}</label>
+                  <input type="url" class="text-input" maxlength="1000" placeholder="https://www.youtube.com/watch?v=" [disabled]="isLocked(step)" [ngModel]="step.config.videoUrl" (ngModelChange)="patchConfig(i, 'videoUrl', $event)" />
+                  <span class="field-hint">{{ 'PROTOCOL.MATERIAL_VIDEO_HINT' | translate }}</span>
+                </div>
+                <label class="toggle-switch intro-toggle">
+                  <input type="checkbox" [checked]="step.config.requireVideoEnd !== false" [disabled]="isLocked(step)" (change)="setReviewConfig(i, { requireVideoEnd: $any($event.target).checked })" />
+                  <span class="toggle-track"></span>
+                  <span class="toggle-label">{{ 'PROTOCOL.MATERIAL_REQUIRE_END' | translate }}</span>
+                </label>
+                <div class="field-row">
+                  <div class="field-group">
+                    <label class="field-label">{{ 'PROTOCOL.MATERIAL_INTRO_SR' | translate }}</label>
+                    <textarea class="text-input textarea" rows="3" maxlength="2000" [disabled]="isLocked(step)" [ngModel]="step.config.introSr" (ngModelChange)="patchConfig(i, 'introSr', $event)"></textarea>
+                  </div>
+                  <div class="field-group">
+                    <label class="field-label">{{ 'PROTOCOL.MATERIAL_INTRO_EN' | translate }}</label>
+                    <textarea class="text-input textarea" rows="3" maxlength="2000" [disabled]="isLocked(step)" [ngModel]="step.config.introEn" (ngModelChange)="patchConfig(i, 'introEn', $event)"></textarea>
+                  </div>
+                </div>
+                <div class="field-group material-pdf" data-testid="material-pdf">
+                  <label class="field-label">{{ 'PROTOCOL.MATERIAL_PDF' | translate }}</label>
+                  @if (step.id == null) {
+                    <span class="field-hint">{{ 'PROTOCOL.MATERIAL_PDF_SAVE_FIRST' | translate }}</span>
+                  } @else {
+                    @if (step.pdf; as pdf) {
+                      <span class="material-pdf-name">{{ pdf.filename }} ({{ pdf.size / 1024 | number: '1.0-0' }} kB)</span>
+                      <div class="material-pdf-actions">
+                        <button type="button" class="btn-ghost btn-ghost--small" (click)="previewMaterialPdf(i)">{{ 'PROTOCOL.MATERIAL_PDF_VIEW' | translate }}</button>
+                        @if (!isLocked(step)) {
+                          <label class="btn-ghost btn-ghost--small material-pdf-upload">
+                            {{ 'PROTOCOL.MATERIAL_PDF_REPLACE' | translate }}
+                            <input type="file" accept="application/pdf,.pdf" [disabled]="pdfBusyKey() === step.localKey" (change)="onMaterialPdfSelected(i, $event)" />
+                          </label>
+                          <button type="button" class="btn-ghost btn-ghost--small danger" [disabled]="pdfBusyKey() === step.localKey" (click)="removeMaterialPdf(i)">{{ 'PROTOCOL.MATERIAL_PDF_REMOVE' | translate }}</button>
+                        }
+                      </div>
+                    } @else if (!isLocked(step)) {
+                      <label class="btn-primary btn-small material-pdf-upload">
+                        {{ pdfBusyKey() === step.localKey ? ('COMMON.LOADING' | translate) : ('PROTOCOL.MATERIAL_PDF_UPLOAD' | translate) }}
+                        <input type="file" accept="application/pdf,.pdf" [disabled]="pdfBusyKey() === step.localKey" (change)="onMaterialPdfSelected(i, $event)" />
+                      </label>
+                    }
+                    @if (pdfErrorKey(); as err) {
+                      <span class="field-error">{{ err | translate }}</span>
+                    }
+                  }
+                  <span class="field-hint">{{ 'PROTOCOL.MATERIAL_PDF_HINT' | translate }}</span>
+                </div>
+              }
               @case ('EXTERNAL_LINK') {
                 <div class="field-group">
                   <label class="field-label">{{ 'PROTOCOL.URL_LABEL' | translate }}</label>
@@ -183,6 +369,40 @@
                   </div>
                 </div>
               }
+              @case ('SLOT_BOOKING') {
+                <div class="field-group">
+                  <label class="field-label">{{ 'PROTOCOL.BOOKING_DIST_LABEL' | translate }}</label>
+                  <app-select
+                    [options]="bookingDistributionOptions()"
+                    [value]="step.config.distribution ?? 'PERSONAL'"
+                    [disabled]="isLocked(step)"
+                    (valueChange)="setReviewConfig(i, { distribution: $any($event) })"
+                  ></app-select>
+                  <span class="field-hint">{{ 'PROTOCOL.BOOKING_DIST_HINT_' + (step.config.distribution ?? 'PERSONAL') | translate }}</span>
+                </div>
+                <label class="toggle-switch intro-toggle">
+                  <input type="checkbox" [checked]="step.config.allowCancel !== false" (change)="setReviewConfig(i, { allowCancel: $any($event.target).checked })" />
+                  <span class="toggle-track"></span>
+                  <span class="toggle-label">{{ 'PROTOCOL.BOOKING_ALLOW_CANCEL' | translate }}</span>
+                </label>
+                @if (step.config.allowCancel !== false) {
+                  <div class="field-group delay-group">
+                    <label class="field-label">{{ 'PROTOCOL.BOOKING_DEADLINE_LABEL' | translate }}</label>
+                    <input type="number" class="text-input" min="0" max="720" [ngModel]="step.config.cancelDeadlineHours" (ngModelChange)="setBookingDeadline(i, $event)" />
+                  </div>
+                  <p class="field-hint">{{ 'PROTOCOL.BOOKING_DEADLINE_HINT' | translate }}</p>
+                }
+                <div class="field-group delay-group">
+                  <label class="field-label">{{ 'PROTOCOL.BOOKING_GAP_LABEL' | translate }}</label>
+                  <input type="number" class="text-input" min="0" max="10080" step="1" [disabled]="isLocked(step)" [ngModel]="step.config.minGapMinutes" (ngModelChange)="setBookingGap(i, $event)" />
+                </div>
+                <p class="field-hint">{{ 'PROTOCOL.BOOKING_GAP_HINT' | translate }}</p>
+                @if (step.id) {
+                  <a class="field-hint booking-link" routerLink="/booking">{{ 'PROTOCOL.BOOKING_MANAGE_SLOTS' | translate }}</a>
+                } @else {
+                  <span class="field-hint">{{ 'PROTOCOL.BOOKING_SAVE_FIRST' | translate }}</span>
+                }
+              }
               @case ('MANUAL') {
                 <div class="field-row">
                   <div class="field-group">
@@ -197,7 +417,7 @@
               }
             }
 
-            @if (step.stepType !== 'MANUAL') {
+            @if (step.stepType !== 'MANUAL' && !isInterviewStep(step) && !isSharedBooking(step)) {
               <div class="field-row delivery-row">
                 <div class="field-group">
                   <label class="field-label">{{ 'PROTOCOL.DELIVERY_LABEL' | translate }}</label>

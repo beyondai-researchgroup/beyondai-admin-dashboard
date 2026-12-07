@@ -1,0 +1,139 @@
+<div class="page-header">
+  <h2>{{ 'EEG_LIVE.TITLE' | translate }}</h2>
+  <p>{{ 'EEG_LIVE.SUBTITLE' | translate }}</p>
+</div>
+
+@switch (svc.connection()) {
+  @case ('unavailable') {
+    <div class="card live-message">
+      <h3>{{ 'EEG_LIVE.UNAVAILABLE_TITLE' | translate }}</h3>
+      <p>{{ 'EEG_LIVE.UNAVAILABLE_TEXT' | translate }}</p>
+    </div>
+  }
+  @case ('denied') {
+    <div class="card live-message">
+      <h3>{{ 'EEG_LIVE.DENIED_TITLE' | translate }}</h3>
+      <p>{{ 'EEG_LIVE.DENIED_TEXT' | translate }}</p>
+    </div>
+  }
+  @default {
+    <div class="live-status" role="status">
+      <span class="chip" [class.chip--ok]="svc.connection() === 'live'" [class.chip--warn]="svc.connection() !== 'live'">
+        {{ (svc.connection() === 'live' ? 'EEG_LIVE.CONN_LIVE' : svc.connection() === 'reconnecting' ? 'EEG_LIVE.CONN_RECONNECTING' : 'EEG_LIVE.CONN_CONNECTING') | translate }}
+      </span>
+      <span class="chip" [class.chip--ok]="state()?.recorderConnected" [class.chip--warn]="!state()?.recorderConnected">
+        {{ (state()?.recorderConnected ? 'EEG_LIVE.RECORDER_ON' : 'EEG_LIVE.RECORDER_OFF') | translate }}
+      </span>
+      <span class="chip" [class.chip--ok]="dataState() === 'flowing'" [class.chip--warn]="dataState() !== 'flowing' && dataState() !== 'paused'">
+        @if (dataState() === 'paused') { {{ 'EEG_LIVE.DATA_PAUSED' | translate }} }
+        @else if (dataState() === 'none') { {{ 'EEG_LIVE.DATA_NONE' | translate }} }
+        @else if (dataState() === 'stale') { {{ 'EEG_LIVE.DATA_STALE' | translate: { s: seconds(ageMs()) } }} }
+        @else { {{ 'EEG_LIVE.DATA_FLOWING' | translate: { s: seconds(ageMs()) } }} }
+      </span>
+      @if (state()?.recorderConnected) {
+        <span class="chip" [class.chip--ok]="state()?.recording">
+          {{ (state()?.recording ? 'EEG_LIVE.REC_ON' : 'EEG_LIVE.REC_OFF') | translate }}
+          @if (state()?.recording && state()?.participantId) { : {{ state()?.participantId }} }
+        </span>
+        @if (state()?.phase) { <span class="chip">{{ 'EEG_LIVE.PHASE' | translate }}: {{ state()?.phase }}</span> }
+        @if (state()?.headset) { <span class="chip">{{ state()?.headset }}</span> }
+        @if (state()?.simulated) { <span class="chip chip--warn">{{ 'EEG_LIVE.SIMULATED' | translate }}</span> }
+      }
+      <button
+        type="button"
+        class="monitor-toggle"
+        [class.monitor-toggle--start]="!monitoring()"
+        [disabled]="svc.connection() !== 'live' || switching()"
+        [attr.aria-pressed]="monitoring()"
+        (click)="toggleMonitoring()"
+      >
+        <span class="monitor-toggle__icon" aria-hidden="true">
+          @if (monitoring()) {
+            <svg viewBox="0 0 16 16" width="14" height="14"><rect x="3" y="3" width="10" height="10" rx="1.5" fill="currentColor" /></svg>
+          } @else {
+            <svg viewBox="0 0 16 16" width="14" height="14"><path d="M4 2.5v11l9-5.5z" fill="currentColor" /></svg>
+          }
+        </span>
+        {{ (monitoring() ? 'EEG_LIVE.STOP' : 'EEG_LIVE.START') | translate }}
+      </button>
+    </div>
+
+    @if (!monitoring()) {
+      <p class="live-hint live-hint--paused">{{ 'EEG_LIVE.PAUSED_HINT' | translate }}</p>
+    }
+
+    @if (!state()?.recorderConnected && svc.connection() === 'live') {
+      <p class="live-hint">{{ 'EEG_LIVE.WAITING_HINT' | translate }}</p>
+    }
+
+    <div class="live-grid" [class.is-paused]="!monitoring()">
+      <div class="quality-pair">
+        <ng-container *ngTemplateOutlet="qualityCard; context: { q: contact(), title: 'EEG_LIVE.CONTACT_TITLE', hint: 'EEG_LIVE.CONTACT_HINT', id: 'contact' }"></ng-container>
+        <ng-container *ngTemplateOutlet="qualityCard; context: { q: eegQuality(), title: 'EEG_LIVE.EEGQ_TITLE', hint: 'EEG_LIVE.EEGQ_HINT', id: 'eeg' }"></ng-container>
+      </div>
+
+      <ng-template #qualityCard let-q="q" let-title="title" let-hint="hint" let-id="id">
+        <section class="card quality-card" [attr.data-testid]="'quality-' + id" [attr.aria-label]="title | translate">
+          <h3 class="live-title">{{ title | translate }}</h3>
+          <p class="live-hint quality-hint">{{ hint | translate }}</p>
+          <div class="quality-body">
+            <app-head-quality [channels]="q?.channels ?? null" [levels]="q?.levels ?? null"></app-head-quality>
+            <div class="ring" role="img" [attr.aria-label]="('EEG_LIVE.OVERALL' | translate) + ': ' + (q?.overall ?? 0) + '%'">
+              <svg viewBox="0 0 120 120" width="132" height="132">
+                <circle class="ring__track" cx="60" cy="60" [attr.r]="ringR" />
+                <circle class="ring__value" cx="60" cy="60" [attr.r]="ringR" [attr.stroke-dasharray]="ringLen" [attr.stroke-dashoffset]="ringOffsetOf(q?.overall)" transform="rotate(-90 60 60)" />
+              </svg>
+              <div class="ring__text">
+                <strong>{{ q?.overall == null ? '-' : (q.overall | number: '1.0-0') }}<small>%</small></strong>
+                <span>{{ 'EEG_LIVE.OVERALL' | translate }}</span>
+              </div>
+            </div>
+          </div>
+          @if (q?.battery != null) {
+            <div class="battery">{{ 'EEG_LIVE.BATTERY' | translate }}: {{ q.battery }}%</div>
+          }
+          @if (!q) {
+            <p class="live-hint">{{ 'EEG_LIVE.NO_QUALITY' | translate }}</p>
+          }
+        </section>
+      </ng-template>
+
+      <div class="tiles">
+        <div class="stat-card">
+          <div class="stat-card__label">{{ 'EEG_LIVE.IDX_ENGAGEMENT' | translate }}</div>
+          <div class="stat-card__value">{{ fmt(indices().engagement) }}</div>
+          <div class="stat-card__sub">{{ 'EEG_LIVE.IDX_ENGAGEMENT_SUB' | translate }}</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-card__label">{{ 'EEG_LIVE.IDX_LOAD' | translate }}</div>
+          <div class="stat-card__value">{{ fmt(indices().cognitiveLoad) }}</div>
+          <div class="stat-card__sub">{{ 'EEG_LIVE.IDX_LOAD_SUB' | translate }}</div>
+        </div>
+      </div>
+    </div>
+
+    <section class="card chart-section" [attr.aria-label]="'EEG_LIVE.CHART_TITLE' | translate">
+      <div class="chart-head">
+        <div>
+          <h3 class="live-title">{{ 'EEG_LIVE.CHART_TITLE' | translate }}</h3>
+          <p class="live-hint">{{ 'EEG_LIVE.CHART_SUBTITLE' | translate }}</p>
+        </div>
+        <div class="chart-controls">
+          <div class="chart-controls__band">
+            <label class="field-label">{{ 'EEG_LIVE.BAND_LABEL' | translate }}</label>
+            <app-select [options]="bandOptions()" [value]="band()" (valueChange)="setBand($event)"></app-select>
+          </div>
+          <div class="segmented-control" role="radiogroup" [attr.aria-label]="'EEG_LIVE.WINDOW_LABEL' | translate">
+            @for (w of windows; track w) {
+              <input type="radio" name="eeg-window" [id]="'eeg-w-' + w" [checked]="windowSec() === w" (change)="windowSec.set(w)" />
+              <label [for]="'eeg-w-' + w">{{ w }} s</label>
+            }
+          </div>
+        </div>
+      </div>
+      <div class="chart-wrap">
+        <app-live-line-chart [series]="series()" [windowSec]="windowSec()" [yLabel]="'EEG_LIVE.Y_LABEL' | translate"></app-live-line-chart>
+      </div>
+    </section>
+  }
+}

@@ -1,3 +1,4 @@
+import { DecimalPipe } from '@angular/common';
 import { Component, HostListener, OnDestroy, computed, inject, input, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
@@ -11,9 +12,12 @@ import {
   ProtocolStepInput,
   ProtocolStepType,
   ProtocolTaskKind,
+  PrConfig,
   QuestionnaireSummary,
   ResearchGroupData,
   ReviewMode,
+  ReviewQueueItem,
+  ReviewSequence,
 } from '../services/admin-api.service';
 import { AuthService } from '../services/auth.service';
 import { ScopeService } from '../services/scope.service';
@@ -25,20 +29,41 @@ import { SelectComponent, SelectOption } from '../shared/select/select.component
 interface StepVm extends ProtocolStepInput {
   /** Participants with progress on this step (0 for a not-yet-saved step). */
   participantsStarted: number;
+  /** Material step: the uploaded PDF, null when there is none. */
+  pdf?: { filename: string; size: number } | null;
   localKey: number;
 }
 
 /** Each of these has one result row per participant, so a protocol may contain it only once. */
 const SINGLETON_TYPES: ProtocolStepType[] = ['CONSENT', 'DEMOGRAPHIC', 'REI40', 'BIGFIVE', 'NASA_TLX', 'EXPERIMENT'];
 const ALL_TYPES: ProtocolStepType[] = [
-  'CONSENT', 'DEMOGRAPHIC', 'QUESTIONNAIRE', 'REI40', 'BIGFIVE', 'NASA_TLX', 'EXPERIMENT', 'EXTERNAL_LINK', 'MESSAGE', 'MANUAL',
+  'CONSENT', 'DEMOGRAPHIC', 'QUESTIONNAIRE', 'REI40', 'BIGFIVE', 'NASA_TLX', 'MATERIAL', 'EXPERIMENT', 'SLOT_BOOKING', 'EXTERNAL_LINK', 'MESSAGE', 'MANUAL',
 ];
 
 /** Task kinds an experiment step can wrap. SHEETS and CODE_REVIEW are for the platform owner's own researches only.
  *  Mirrors server/protocol/routes.mjs. */
-const TASK_KINDS: ProtocolTaskKind[] = ['GENERIC_TASK', 'GOOGLE_FORM', 'SHEETS', 'CODE_REVIEW', 'OTHER'];
-const SUPERADMIN_TASK_KINDS: ProtocolTaskKind[] = ['SHEETS', 'CODE_REVIEW'];
+const TASK_KINDS: ProtocolTaskKind[] = ['GENERIC_TASK', 'GOOGLE_FORM', 'SHEETS', 'CODING', 'CODE_REVIEW', 'OTHER'];
+const SUPERADMIN_TASK_KINDS: ProtocolTaskKind[] = ['SHEETS', 'CODING', 'CODE_REVIEW'];
 const REVIEW_MODES: ReviewMode[] = ['AI', 'REPORT', 'HYBRID'];
+
+/** Same rules as the server's video-url.mjs: a YouTube link or a direct link to a video file. */
+function isSupportedVideoUrl(raw: string): boolean {
+  let url: URL;
+  try {
+    url = new URL(raw.trim());
+  } catch {
+    return false;
+  }
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') return false;
+  const host = url.hostname.toLowerCase();
+  if (['youtube.com', 'www.youtube.com', 'm.youtube.com', 'youtube-nocookie.com', 'www.youtube-nocookie.com', 'youtu.be'].includes(host)) {
+    const id = host === 'youtu.be' ? url.pathname.slice(1).split('/')[0]
+      : url.pathname === '/watch' ? url.searchParams.get('v')
+      : url.pathname.match(/^\/(?:embed|shorts|live)\/([^/?]+)/)?.[1] ?? null;
+    return !!id && /^[A-Za-z0-9_-]{11}$/.test(id);
+  }
+  return /\.(mp4|webm|ogv)$/i.test(url.pathname);
+}
 
 /** Pause after the last edit before it is saved. */
 const AUTOSAVE_DELAY_MS = 800;
@@ -55,6 +80,8 @@ const DEFAULT_TITLE_SR: Record<ProtocolStepType, string> = {
   MESSAGE: 'Poruka',
   MANUAL: 'Korak uživo',
   EXPERIMENT: 'Eksperimentalna sesija',
+  SLOT_BOOKING: 'Zakazivanje termina',
+  MATERIAL: 'Uvodni materijal',
 };
 const DEFAULT_TITLE_EN: Record<ProtocolStepType, string> = {
   CONSENT: 'Informed consent',
@@ -67,6 +94,8 @@ const DEFAULT_TITLE_EN: Record<ProtocolStepType, string> = {
   MESSAGE: 'Message',
   MANUAL: 'In-person step',
   EXPERIMENT: 'Experimental session',
+  SLOT_BOOKING: 'Time slot booking',
+  MATERIAL: 'Introduction material',
 };
 
 /**
@@ -82,7 +111,7 @@ const DEFAULT_TITLE_EN: Record<ProtocolStepType, string> = {
 @Component({
   selector: 'app-protocol',
   standalone: true,
-  imports: [FormsModule, RouterLink, TranslateModule, DragDropModule, LoadingSpinnerComponent, SelectComponent],
+  imports: [FormsModule, RouterLink, DecimalPipe, TranslateModule, DragDropModule, LoadingSpinnerComponent, SelectComponent],
   templateUrl: './protocol.component.html',
   styleUrl: './protocol.component.scss',
 })
@@ -102,6 +131,8 @@ export class ProtocolComponent implements OnDestroy {
   readonly questionnaires = signal<QuestionnaireSummary[]>([]);
   /** The research's participant groups, for the Code Review per-group review mode. */
   readonly groups = signal<ResearchGroupData[]>([]);
+  /** The research's PR tasks, for the Code Review sequences. */
+  readonly prConfigs = signal<PrConfig[]>([]);
   readonly loading = signal(false);
   readonly loadError = signal(false);
   readonly notProtocol = signal(false);
@@ -163,6 +194,217 @@ export class ProtocolComponent implements OnDestroy {
     return step.config.modeByGroup?.find((m) => m.groupId === groupId)?.mode ?? '';
   }
 
+  // ---- Code Review, laboratory design: one two-session sequence per group ------------------------------------------------
+
+  /** The research's PR tasks (the introduction is a video + PDF step now, so the practice PR is never offered here). */
+  readonly prOptions = computed<SelectOption[]>(() =>
+    this.prConfigs().filter((p) => !p.isIntro).map((p) => ({ value: p.id, label: p.label || `${p.owner}/${p.repo}#${p.prNumber}` })));
+  /**
+   * The two conditions the study compares (the same two in every sequence). The usual pair is documentation (REPORT) against the
+   * "AI mode" (HYBRID: documentation in sections + AI chat); the classic AI mode (chat only) is still offered but not used for now.
+   */
+  readonly labPairs: ReviewMode[][] = [['REPORT', 'HYBRID'], ['AI', 'HYBRID'], ['AI', 'REPORT']];
+  private pairKey(p: ReviewMode[]): string { return p.join('+'); }
+
+  readonly comparisonOptions = computed<SelectOption[]>(() => {
+    this.lang();
+    const short = (m: ReviewMode) => this.translate.instant('PROTOCOL.REVIEW_MODE_SHORT.' + m);
+    return this.labPairs.map((p) => ({ value: this.pairKey(p), label: p.map(short).join(' / ') }));
+  });
+
+  /** The pair of conditions of this step: the one its sequences already use, otherwise the default (REPORT + HYBRID). */
+  labPair(step: StepVm): ReviewMode[] {
+    const used = new Set<ReviewMode>();
+    for (const s of step.config.sequenceByGroup ?? []) for (const x of s.sessions) used.add(x.mode);
+    return this.labPairs.find((p) => used.size > 0 && [...used].every((m) => p.includes(m))) ?? this.labPairs[0];
+  }
+
+  labComparison(step: StepVm): string {
+    return this.pairKey(this.labPair(step));
+  }
+
+  /** Options of a group's "first condition" dropdown: the two conditions of the pair. */
+  sequenceModeOptionsFor(step: StepVm): SelectOption[] {
+    this.lang();
+    return this.labPair(step).map((m) => ({ value: m, label: this.translate.instant('PROTOCOL.REVIEW_MODE.' + m) }));
+  }
+
+  private otherMode(step: StepVm, mode: ReviewMode): ReviewMode {
+    const pair = this.labPair(step);
+    return pair[0] === mode ? pair[1] : pair[0];
+  }
+
+  /** Changes the study's pair of conditions in every sequence at once (each session keeps its place: first stays first). */
+  setComparison(index: number, value: string | number): void {
+    const step = this.steps()[index];
+    const old = this.labPair(step);
+    const next = this.labPairs.find((p) => this.pairKey(p) === value) ?? this.labPairs[0];
+    const sequenceByGroup = (step.config.sequenceByGroup ?? []).map((s) => ({
+      ...s, sessions: s.sessions.map((x) => ({ ...x, mode: next[Math.max(0, old.indexOf(x.mode))] })),
+    }));
+    this.setReviewConfig(index, { sequenceByGroup });
+  }
+  // ---- Code Review, review queue: an ordered list of PRs, each with its own mode, reviewed one at a time by one person ----------
+
+  /** Modes offered for a queue PR: Report, the AI mode (documentation + AI chat, code HYBRID) and the classic AI mode (chat only, not used for now). */
+  readonly queueModeOptions = computed<SelectOption[]>(() => {
+    this.lang();
+    return (['REPORT', 'HYBRID', 'AI'] as ReviewMode[]).map((m) => ({ value: m, label: this.translate.instant('PROTOCOL.REVIEW_MODE.' + m) }));
+  });
+
+  isQueue(step: StepVm): boolean {
+    return Array.isArray(step.config.reviewQueue);
+  }
+
+  queueOf(step: StepVm): ReviewQueueItem[] {
+    return step.config.reviewQueue ?? [];
+  }
+
+  /** Switching the queue on or off starts the review settings from scratch (it cannot be combined with the laboratory design). */
+  setQueueMode(index: number, on: boolean): void {
+    const arr = [...this.steps()];
+    arr[index] = {
+      ...arr[index],
+      config: on
+        ? { taskKind: 'CODE_REVIEW', reviewQueue: [], defaultMode: 'REPORT', modeByGroup: [], includeIntro: false }
+        : { taskKind: 'CODE_REVIEW', defaultMode: 'AI', modeByGroup: [], includeIntro: false },
+    };
+    this.steps.set(arr);
+    this.markDirty();
+  }
+
+  private setQueue(index: number, queue: ReviewQueueItem[]): void {
+    this.setReviewConfig(index, { reviewQueue: queue, defaultMode: queue[0]?.mode ?? 'REPORT' });
+  }
+
+  /** Adds every PR task of the research that is not in the queue yet, in the order of the PR number, with the mode pattern applied afterwards. */
+  addAllQueuePrs(index: number): void {
+    const step = this.steps()[index];
+    const have = new Set(this.queueOf(step).map((q) => q.prConfigId));
+    const add = this.prConfigs().filter((p) => !p.isIntro && !have.has(p.id)).sort((a, b) => a.prNumber - b.prNumber)
+      .map((p) => ({ prConfigId: p.id, mode: 'REPORT' as ReviewMode }));
+    this.setQueue(index, [...this.queueOf(step), ...add].slice(0, 10));
+    this.alternateQueueModes(index);
+  }
+
+  addQueueItem(index: number): void {
+    const step = this.steps()[index];
+    const have = new Set(this.queueOf(step).map((q) => q.prConfigId));
+    const next = this.prConfigs().filter((p) => !p.isIntro && !have.has(p.id)).sort((a, b) => a.prNumber - b.prNumber)[0];
+    if (!next || this.queueOf(step).length >= 10) return;
+    this.setQueue(index, [...this.queueOf(step), { prConfigId: next.id, mode: 'REPORT' }]);
+  }
+
+  removeQueueItem(index: number, k: number): void {
+    this.setQueue(index, this.queueOf(this.steps()[index]).filter((_, i) => i !== k));
+  }
+
+  moveQueueItem(index: number, k: number, dir: -1 | 1): void {
+    const q = [...this.queueOf(this.steps()[index])];
+    const to = k + dir;
+    if (to < 0 || to >= q.length) return;
+    [q[k], q[to]] = [q[to], q[k]];
+    this.setQueue(index, q);
+  }
+
+  setQueuePr(index: number, k: number, value: string | number): void {
+    this.setQueue(index, this.queueOf(this.steps()[index]).map((q, i) => (i === k ? { ...q, prConfigId: +value } : q)));
+  }
+
+  setQueueItemMode(index: number, k: number, value: string | number): void {
+    this.setQueue(index, this.queueOf(this.steps()[index]).map((q, i) => (i === k ? { ...q, mode: value as ReviewMode } : q)));
+  }
+
+  /**
+   * Gives the modes in the pattern Report, AI mode, AI mode, Report, Report, AI mode, ... (ABBA): the same number of each, and in every pair of
+   * neighbouring PRs (the A/B variants of one topic) one of each, so the mode does not follow the variant of a topic.
+   */
+  alternateQueueModes(index: number): void {
+    const pattern: ReviewMode[] = ['REPORT', 'HYBRID', 'HYBRID', 'REPORT'];
+    this.setQueue(index, this.queueOf(this.steps()[index]).map((q, i) => ({ ...q, mode: pattern[i % 4] })));
+  }
+
+  /** PR A and PR B used by the "fill the Latin square" helper. */
+  readonly latinPrA = signal<number | null>(null);
+  readonly latinPrB = signal<number | null>(null);
+
+  isLab(step: StepVm): boolean {
+    return step.config.labMode === true;
+  }
+
+  private sequenceOf(step: StepVm, groupId: number | undefined): ReviewSequence | undefined {
+    return step.config.sequenceByGroup?.find((s) => s.groupId === groupId);
+  }
+
+  /** What the group does first: its mode, the PR of the first and of the second session (null while not chosen). */
+  seq(step: StepVm, groupId: number | undefined): { mode: ReviewMode | ''; pr1: number | null; pr2: number | null; mode2: ReviewMode | '' } {
+    const s = this.sequenceOf(step, groupId);
+    const mode = s?.sessions[0]?.mode ?? '';
+    return {
+      mode, mode2: mode ? this.otherMode(step, mode as ReviewMode) : '',
+      pr1: s?.sessions[0]?.prConfigId ?? null, pr2: s?.sessions[1]?.prConfigId ?? null,
+    };
+  }
+
+  /** Sets one part of a group's sequence; the second session's mode is always the other condition. */
+  setSeq(index: number, groupId: number | undefined, patch: { mode?: ReviewMode; pr1?: number | null; pr2?: number | null }): void {
+    if (groupId == null) return;
+    const step = this.steps()[index];
+    const cur = this.seq(step, groupId);
+    const mode = (patch.mode ?? (cur.mode || this.labPair(step)[0])) as ReviewMode;
+    const pr1 = patch.pr1 !== undefined ? patch.pr1 : cur.pr1;
+    const pr2 = patch.pr2 !== undefined ? patch.pr2 : cur.pr2;
+    const next: ReviewSequence = {
+      groupId,
+      sessions: [{ mode, prConfigId: pr1 ?? 0 }, { mode: this.otherMode(step, mode), prConfigId: pr2 ?? 0 }],
+    };
+    const rest = (step.config.sequenceByGroup ?? []).filter((s) => s.groupId !== groupId);
+    this.setReviewConfig(index, { sequenceByGroup: [...rest, next].sort((a, b) => a.groupId - b.groupId) });
+  }
+
+  /**
+   * Fills every group with a Latin-square sequence from PR A and PR B: the two conditions and the two PRs are crossed, so with four
+   * groups each condition comes first once with each PR first (X/A then Y/B, Y/A then X/B, X/B then Y/A, Y/B then X/A).
+   */
+  fillLatinSquare(index: number): void {
+    const a = this.latinPrA();
+    const b = this.latinPrB();
+    if (a == null || b == null || a === b) return;
+    const [x, y] = this.labPair(this.steps()[index]);
+    const pattern: { mode: ReviewMode; other: ReviewMode; first: number; second: number }[] = [
+      { mode: x, other: y, first: a, second: b },
+      { mode: y, other: x, first: a, second: b },
+      { mode: x, other: y, first: b, second: a },
+      { mode: y, other: x, first: b, second: a },
+    ];
+    const sequenceByGroup: ReviewSequence[] = this.groups().filter((g) => g.id != null).map((g, i) => {
+      const p = pattern[i % pattern.length];
+      return {
+        groupId: g.id!,
+        sessions: [{ mode: p.mode, prConfigId: p.first }, { mode: p.other, prConfigId: p.second }],
+      };
+    });
+    this.setReviewConfig(index, { sequenceByGroup });
+  }
+
+  /** Switching the laboratory design on or off starts that design's own settings from scratch. */
+  setLabMode(index: number, on: boolean): void {
+    const arr = [...this.steps()];
+    arr[index] = {
+      ...arr[index],
+      config: on
+        ? { taskKind: 'CODE_REVIEW', labMode: true, sequenceByGroup: [], minGapMinutes: 120, baseline: true, defaultMode: 'AI', modeByGroup: [], includeIntro: false }
+        : { taskKind: 'CODE_REVIEW', defaultMode: 'AI', modeByGroup: [], includeIntro: false },
+    };
+    this.steps.set(arr);
+    this.markDirty();
+  }
+
+  setMinGap(index: number, value: unknown): void {
+    const n = value === null || value === '' ? null : Number(value);
+    this.setReviewConfig(index, { minGapMinutes: n === null || !Number.isFinite(n) ? undefined : Math.trunc(n) });
+  }
+
   setReviewConfig(index: number, patch: Partial<StepVm['config']>): void {
     const arr = [...this.steps()];
     arr[index] = { ...arr[index], config: { ...arr[index].config, ...patch } };
@@ -184,6 +426,7 @@ export class ProtocolComponent implements OnDestroy {
 
   /** "A different questionnaire per group" is on (also for a choice saved before the switch existed). */
   byGroupMode(step: StepVm): boolean {
+    if (this.isInterviewStep(step)) return false;
     return step.config.byGroup === true || (step.config.questionnaireByGroup?.length ?? 0) > 0;
   }
 
@@ -221,7 +464,10 @@ export class ProtocolComponent implements OnDestroy {
     // A kind switch starts that kind's own settings from scratch (Code Review needs a default mode and an intro choice).
     arr[index] = {
       ...arr[index],
-      config: kind === 'CODE_REVIEW' ? { taskKind: kind, defaultMode: 'AI', modeByGroup: [], includeIntro: false } : { taskKind: kind },
+      // Code Review starts in the laboratory design (two sessions per group, opened by the researcher in the lab).
+      config: kind === 'CODE_REVIEW'
+        ? { taskKind: kind, labMode: true, sequenceByGroup: [], minGapMinutes: 120, baseline: true, defaultMode: 'AI', modeByGroup: [], includeIntro: false }
+        : { taskKind: kind },
     };
     this.steps.set(arr);
     this.markDirty();
@@ -232,6 +478,7 @@ export class ProtocolComponent implements OnDestroy {
     const kind = step.config.taskKind;
     if (kind === 'GENERIC_TASK' || kind === 'GOOGLE_FORM') return '/task-config';
     if (kind === 'SHEETS') return '/sheets';
+    if (kind === 'CODING') return '/code';
     if (kind === 'CODE_REVIEW') return '/task-config';
     return null;
   }
@@ -247,8 +494,37 @@ export class ProtocolComponent implements OnDestroy {
   readonly questionnaireOptions = computed<SelectOption[]>(() => {
     this.lang();
     const sr = (this.translate.currentLang || 'sr') === 'sr';
-    return this.questionnaires().map((q) => ({ value: q.id, label: sr ? q.titleSr : q.titleEn }));
+    const interview = this.translate.instant('QUESTIONNAIRES.KIND_INTERVIEW');
+    return this.questionnaires().map((q) => ({ value: q.id, label: (sr ? q.titleSr : q.titleEn) + (q.kind === 'INTERVIEW' ? ` (${interview})` : '') }));
   });
+
+  /** The questionnaire of this step is an interview: the researcher fills it in, nothing is e-mailed or linked. */
+  isInterviewStep(step: StepVm): boolean {
+    return step.stepType === 'QUESTIONNAIRE' && this.questionnaires().find((q) => q.id === step.questionnaireId)?.kind === 'INTERVIEW';
+  }
+
+  /** A laboratory Code Review step comes before this step, so "after session N" can be chosen. */
+  hasLabBefore(index: number): boolean {
+    return this.steps().slice(0, index).some((x) => x.stepType === 'EXPERIMENT' && x.config.labMode === true);
+  }
+
+  /** When an interview takes place: in the protocol's order, or between the two lab sessions / after them. */
+  readonly interviewWhenOptions = computed<SelectOption[]>(() => {
+    this.lang();
+    return [
+      { value: '', label: this.translate.instant('PROTOCOL.INTERVIEW_WHEN_ORDER') },
+      { value: 1, label: this.translate.instant('PROTOCOL.INTERVIEW_WHEN_AFTER_1') },
+      { value: 2, label: this.translate.instant('PROTOCOL.INTERVIEW_WHEN_AFTER_2') },
+    ];
+  });
+
+  setInterviewWhen(index: number, value: string | number): void {
+    const arr = [...this.steps()];
+    const { afterReviewSession: _drop, ...rest } = arr[index].config;
+    arr[index] = { ...arr[index], config: value === '' ? rest : { ...rest, afterReviewSession: Number(value) } };
+    this.steps.set(arr);
+    this.markDirty();
+  }
 
   constructor() {
     this.translate.onLangChange.subscribe((e) => this.lang.set(e.lang));
@@ -270,6 +546,7 @@ export class ProtocolComponent implements OnDestroy {
       emailMessageSr: s.emailMessageSr,
       emailMessageEn: s.emailMessageEn,
       participantsStarted: s.participantsStarted,
+      pdf: s.pdf ?? null,
       localKey: this.nextKey++,
     };
   }
@@ -283,14 +560,16 @@ export class ProtocolComponent implements OnDestroy {
     this.errorKey.set(null);
     this.incompleteKey.set(null);
     try {
-      const [protocol, qs, design] = await Promise.all([
+      const [protocol, qs, design, prs] = await Promise.all([
         this.api.getProtocol(researchId),
         this.api.getQuestionnaires(researchId),
         this.api.getResearchDesign(researchId).catch(() => null),
+        this.api.getPrConfigs(researchId).catch(() => [] as PrConfig[]),
       ]);
       this.steps.set(protocol.steps.map((s) => this.toVm(s)));
       this.questionnaires.set(qs.questionnaires);
       this.groups.set(design?.groups ?? []);
+      this.prConfigs.set(prs);
     } catch (err: any) {
       if (err?.error?.error === 'NOT_PROTOCOL') this.notProtocol.set(true);
       else this.loadError.set(true);
@@ -329,7 +608,7 @@ export class ProtocolComponent implements OnDestroy {
       titleSr: DEFAULT_TITLE_SR[type],
       titleEn: DEFAULT_TITLE_EN[type],
       questionnaireId: null,
-      config: type === 'EXTERNAL_LINK' ? { url: '' } : (type === 'MESSAGE' || type === 'MANUAL' ? { bodySr: '', bodyEn: '' } : (type === 'EXPERIMENT' ? { taskKind: 'GENERIC_TASK' } : {})),
+      config: type === 'EXTERNAL_LINK' ? { url: '' } : (type === 'MESSAGE' || type === 'MANUAL' ? { bodySr: '', bodyEn: '' } : (type === 'EXPERIMENT' ? { taskKind: 'GENERIC_TASK' } : (type === 'MATERIAL' ? { videoUrl: '', requireVideoEnd: true, introSr: '', introEn: '' } : type === 'SLOT_BOOKING' ? { distribution: 'PERSONAL', allowCancel: true, cancelDeadlineHours: 24 } : {}))),
       delivery: isManual ? 'MANUAL' : 'AUTO',
       delayDays: null,
       emailMessageSr: null,
@@ -359,7 +638,21 @@ export class ProtocolComponent implements OnDestroy {
   followsSheets(index: number): boolean {
     const arr = this.steps();
     const prev = arr[index - 1];
-    return !!prev && prev.stepType === 'EXPERIMENT' && prev.config.taskKind === 'SHEETS' && arr[index]?.delivery === 'AUTO';
+    return !!prev && prev.stepType === 'EXPERIMENT' && (prev.config.taskKind === 'SHEETS' || prev.config.taskKind === 'CODING' || (prev.config.taskKind === 'CODE_REVIEW' && prev.config.labMode !== true)) && arr[index]?.delivery === 'AUTO';
+  }
+
+  /** A questionnaire straight after the laboratory review sessions can be opened by the researcher while the participant is present. */
+  followsLabReview(index: number): boolean {
+    const prev = this.steps()[index - 1];
+    return !!prev && prev.stepType === 'EXPERIMENT' && prev.config.taskKind === 'CODE_REVIEW' && prev.config.labMode === true;
+  }
+
+  setOnSite(index: number, checked: boolean): void {
+    const arr = [...this.steps()];
+    const { openImmediately: _drop, ...rest } = arr[index].config;
+    arr[index] = { ...arr[index], delivery: checked ? 'MANUAL' : 'AUTO', config: { ...rest, onSite: checked } };
+    this.steps.set(arr);
+    this.markDirty();
   }
 
   setOpenImmediately(index: number, checked: boolean): void {
@@ -369,7 +662,7 @@ export class ProtocolComponent implements OnDestroy {
     this.markDirty();
   }
 
-  patchConfig(index: number, key: 'url' | 'bodySr' | 'bodyEn', value: string): void {
+  patchConfig(index: number, key: 'url' | 'bodySr' | 'bodyEn' | 'videoUrl' | 'introSr' | 'introEn', value: string): void {
     const arr = [...this.steps()];
     arr[index] = { ...arr[index], config: { ...arr[index].config, [key]: value } };
     this.steps.set(arr);
@@ -385,7 +678,11 @@ export class ProtocolComponent implements OnDestroy {
     const id = Number(value);
     const q = this.questionnaires().find((x) => x.id === id);
     const step = this.steps()[index];
+    // An interview is carried out by the researcher: always delivered by hand, never on site / right away / per group.
+    const interview = q?.kind === 'INTERVIEW';
+    const { openImmediately: _o, onSite: _s, byGroup: _b, questionnaireByGroup: _g, ...kept } = step.config;
     this.patch(index, {
+      ...(interview ? { delivery: 'MANUAL' as ProtocolDelivery, delayDays: null, config: kept } : {}),
       questionnaireId: id,
       // Pre-fill the internal step name from the questionnaire while the researcher hasn't typed one.
       titleSr: q && (!step.titleSr || step.titleSr === DEFAULT_TITLE_SR.QUESTIONNAIRE) ? q.titleSr : step.titleSr,
@@ -394,7 +691,77 @@ export class ProtocolComponent implements OnDestroy {
   }
 
   hasEmail(step: StepVm): boolean {
-    return step.stepType !== 'MANUAL';
+    // A manual step sends nothing, and neither does a booking step with one shared link (the researcher hands it out).
+    return step.stepType !== 'MANUAL' && !this.isInterviewStep(step) && !this.isSharedBooking(step);
+  }
+
+  /** A booking step whose participants all use one shared link: no e-mail and no delivery time to choose. */
+  isSharedBooking(step: StepVm): boolean {
+    return step.stepType === 'SLOT_BOOKING' && step.config.distribution === 'SHARED';
+  }
+
+  readonly bookingDistributionOptions = computed<SelectOption[]>(() => {
+    this.lang();
+    return (['PERSONAL', 'SHARED'] as const).map((v) => ({ value: v, label: this.translate.instant('PROTOCOL.BOOKING_DIST_' + v) }));
+  });
+
+  setBookingDeadline(index: number, value: unknown): void {
+    const n = value === null || value === '' ? null : Number(value);
+    this.setReviewConfig(index, { cancelDeadlineHours: n === null || !Number.isFinite(n) ? undefined : Math.trunc(n) });
+  }
+
+  // ---- Material step: the PDF ----------------------------------------------------------------------------------------------------
+  readonly pdfBusyKey = signal<number | null>(null);
+  readonly pdfErrorKey = signal<string | null>(null);
+
+  /** The step has to be saved (it needs an id) before a PDF can be attached to it. */
+  async onMaterialPdfSelected(index: number, event: Event): Promise<void> {
+    const input = event.target as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = '';
+    const step = this.steps()[index];
+    const researchId = this.scope.selectedResearchId();
+    if (!file || step.id == null || researchId == null) return;
+    this.pdfBusyKey.set(step.localKey);
+    this.pdfErrorKey.set(null);
+    const r = await this.api.uploadProtocolStepPdf(researchId, step.id, file);
+    this.pdfBusyKey.set(null);
+    if (r.ok) this.patchLocal(step.localKey, { pdf: { filename: r.filename, size: r.size } });
+    else this.pdfErrorKey.set(r.error === 'NOT_A_PDF' ? 'PROTOCOL.ERR_PDF_NOT_PDF' : r.error === 'PROTOCOL_LOCKED' ? 'PROTOCOL.ERR_PDF_LOCKED' : 'PROTOCOL.ERR_PDF_UPLOAD');
+  }
+
+  async removeMaterialPdf(index: number): Promise<void> {
+    const step = this.steps()[index];
+    const researchId = this.scope.selectedResearchId();
+    if (step.id == null || researchId == null) return;
+    this.pdfBusyKey.set(step.localKey);
+    this.pdfErrorKey.set(null);
+    const r = await this.api.deleteProtocolStepPdf(researchId, step.id);
+    this.pdfBusyKey.set(null);
+    if (r.ok) this.patchLocal(step.localKey, { pdf: null });
+    else this.pdfErrorKey.set(r.error === 'PROTOCOL_LOCKED' ? 'PROTOCOL.ERR_PDF_LOCKED' : 'PROTOCOL.ERR_PDF_UPLOAD');
+  }
+
+  async previewMaterialPdf(index: number): Promise<void> {
+    const step = this.steps()[index];
+    const researchId = this.scope.selectedResearchId();
+    if (step.id == null || researchId == null) return;
+    try {
+      await this.api.openProtocolStepPdf(researchId, step.id);
+    } catch {
+      this.pdfErrorKey.set('PROTOCOL.ERR_PDF_UPLOAD');
+    }
+  }
+
+  /** Changes a step on screen without marking the protocol dirty (the PDF is stored by its own call, not by the autosave). */
+  private patchLocal(localKey: number, changes: Partial<StepVm>): void {
+    this.steps.set(this.steps().map((s) => (s.localKey === localKey ? { ...s, ...changes } : s)));
+  }
+
+  /** Booking step: a minimum time after the participant's booking in the previous booking step (empty = no rule). */
+  setBookingGap(index: number, value: unknown): void {
+    const n = value === null || value === '' ? null : Number(value);
+    this.setReviewConfig(index, { minGapMinutes: n === null || !Number.isFinite(n) ? undefined : Math.trunc(n) });
   }
 
   usesBuiltInPage(step: StepVm): string | null {
@@ -410,9 +777,28 @@ export class ProtocolComponent implements OnDestroy {
       if (s.stepType === 'QUESTIONNAIRE' && !s.questionnaireId) return 'PROTOCOL.ERR_QUESTIONNAIRE';
       if (s.stepType === 'EXTERNAL_LINK' && !/^https?:\/\/\S+$/i.test((s.config.url ?? '').trim())) return 'PROTOCOL.ERR_URL';
       if (s.stepType === 'MESSAGE' && (!(s.config.bodySr ?? '').trim() || !(s.config.bodyEn ?? '').trim())) return 'PROTOCOL.ERR_MESSAGE';
+      if (s.stepType === 'MATERIAL' && (s.config.videoUrl ?? '').trim() && !isSupportedVideoUrl(s.config.videoUrl!)) return 'PROTOCOL.ERR_VIDEO_URL';
+      if (s.stepType === 'SLOT_BOOKING' && s.config.distribution !== 'PERSONAL' && s.config.distribution !== 'SHARED') return 'PROTOCOL.ERR_BOOKING_DISTRIBUTION';
+      if (s.stepType === 'SLOT_BOOKING' && s.config.minGapMinutes !== undefined && !(Number.isInteger(s.config.minGapMinutes) && s.config.minGapMinutes >= 0 && s.config.minGapMinutes <= 10080)) return 'PROTOCOL.ERR_MIN_GAP';
+      if (s.stepType === 'SLOT_BOOKING' && s.config.allowCancel !== false
+          && !(Number.isInteger(s.config.cancelDeadlineHours) && s.config.cancelDeadlineHours! >= 0 && s.config.cancelDeadlineHours! <= 720)) return 'PROTOCOL.ERR_BOOKING_DEADLINE';
       if (s.stepType === 'EXPERIMENT' && !(s.config.taskKind && TASK_KINDS.includes(s.config.taskKind))) return 'PROTOCOL.ERR_TASK_KIND';
       if (s.stepType === 'EXPERIMENT' && s.config.taskKind === 'OTHER' && (!(s.emailMessageSr ?? '').trim() || !(s.emailMessageEn ?? '').trim())) return 'PROTOCOL.ERR_OTHER_DESCRIPTION';
-      if (s.stepType === 'EXPERIMENT' && s.config.taskKind === 'CODE_REVIEW' && !(s.config.defaultMode && REVIEW_MODES.includes(s.config.defaultMode))) return 'PROTOCOL.ERR_REVIEW_MODE';
+      if (s.stepType === 'EXPERIMENT' && s.config.taskKind === 'CODE_REVIEW' && Array.isArray(s.config.reviewQueue)) {
+        const queue = s.config.reviewQueue;
+        if (!queue.length) return 'PROTOCOL.ERR_QUEUE_EMPTY';
+        if (queue.some((q) => !q.prConfigId || !q.mode) || new Set(queue.map((q) => q.prConfigId)).size !== queue.length) return 'PROTOCOL.ERR_QUEUE';
+      } else if (s.stepType === 'EXPERIMENT' && s.config.taskKind === 'CODE_REVIEW' && s.config.labMode === true) {
+        // Every group needs a sequence with two different PRs; the gap is a whole number of minutes.
+        const needed = this.groups().filter((g) => g.id != null);
+        if (!needed.length) return 'PROTOCOL.ERR_SEQUENCE_NO_GROUPS';
+        for (const g of needed) {
+          const q = this.seq(s, g.id);
+          if (!q.mode || !q.pr1 || !q.pr2 || q.pr1 === q.pr2) return 'PROTOCOL.ERR_SEQUENCE';
+        }
+        const gap = s.config.minGapMinutes;
+        if (!(Number.isInteger(gap) && gap! >= 0 && gap! <= 10080)) return 'PROTOCOL.ERR_MIN_GAP';
+      } else if (s.stepType === 'EXPERIMENT' && s.config.taskKind === 'CODE_REVIEW' && !(s.config.defaultMode && REVIEW_MODES.includes(s.config.defaultMode))) return 'PROTOCOL.ERR_REVIEW_MODE';
       if (s.delivery === 'AFTER_DELAY' && !(Number.isInteger(s.delayDays) && s.delayDays! >= 0 && s.delayDays! <= 365)) return 'PROTOCOL.ERR_DELAY';
     }
     return null;
@@ -466,6 +852,12 @@ export class ProtocolComponent implements OnDestroy {
     }
   }
 
+  /** What an interview step sends: only its timing relative to the lab sessions (and only while a lab step is before it). */
+  private interviewConfig(s: StepVm, idx: number): StepVm['config'] {
+    const after = s.config.afterReviewSession;
+    return after != null && this.hasLabBefore(idx) ? { afterReviewSession: after } : {};
+  }
+
   private async autosave(): Promise<void> {
     const researchId = this.scope.selectedResearchId();
     if (researchId == null || !this.dirty || this.saving()) return;
@@ -485,7 +877,9 @@ export class ProtocolComponent implements OnDestroy {
       titleEn: s.titleEn.trim(),
       questionnaireId: s.stepType === 'QUESTIONNAIRE' ? s.questionnaireId : null,
       // The "open immediately" switch only counts while the step still follows the Sheets task (moving it away drops the switch).
-      config: s.stepType === 'QUESTIONNAIRE' && s.config.openImmediately && !this.followsSheets(idx) ? { ...s.config, openImmediately: false } : s.config,
+      config: this.isInterviewStep(s) ? this.interviewConfig(s, idx)
+        : s.stepType === 'QUESTIONNAIRE' && s.config.onSite && !this.followsLabReview(idx) ? { ...s.config, onSite: false }
+        : s.stepType === 'QUESTIONNAIRE' && s.config.openImmediately && !this.followsSheets(idx) ? { ...s.config, openImmediately: false } : s.config,
       delivery: s.delivery,
       delayDays: s.delivery === 'AFTER_DELAY' ? s.delayDays : null,
       emailMessageSr: s.emailMessageSr?.trim() || null,

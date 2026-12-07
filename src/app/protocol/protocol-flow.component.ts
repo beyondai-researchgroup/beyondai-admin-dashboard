@@ -145,14 +145,14 @@ export class ProtocolFlowComponent {
 
   private actor(step: ProtocolStep): FlowNode['actor'] {
     if (step.stepType === 'MESSAGE') return 'NONE';
-    if (step.stepType === 'MANUAL') return 'RESEARCHER';
+    if (step.stepType === 'MANUAL' || (step.stepType === 'QUESTIONNAIRE' && step.config.interview)) return 'RESEARCHER';
     if (step.stepType === 'EXPERIMENT' && step.config.taskKind === 'OTHER') return 'RESEARCHER';
     return 'PARTICIPANT';
   }
 
   private gap(step: ProtocolStep): FlowNode['gap'] {
     if (step.delivery === 'AFTER_DELAY') return { kind: 'DELAY', days: step.delayDays ?? 0 };
-    if (step.delivery === 'MANUAL' && step.stepType !== 'MANUAL') return { kind: 'MANUAL' };
+    if (step.delivery === 'MANUAL' && step.stepType !== 'MANUAL' && !step.config.interview) return { kind: 'MANUAL' };
     return null;
   }
 
@@ -170,6 +170,9 @@ export class ProtocolFlowComponent {
         }
         if (step.config.includeIntro) out.push({ label: t('PROTOCOL_FLOW.INTRO'), value: t('PROTOCOL_FLOW.YES') });
       }
+    }
+    if (step.stepType === 'SLOT_BOOKING') {
+      out.push({ label: t('PROTOCOL.BOOKING_DIST_LABEL'), value: t('PROTOCOL.BOOKING_DIST_' + (step.config.distribution ?? 'PERSONAL')) });
     }
     if (step.stepType === 'EXTERNAL_LINK' && step.config.url) out.push({ label: t('PROTOCOL.URL_LABEL'), value: step.config.url });
     return out;

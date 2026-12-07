@@ -1,4 +1,4 @@
-import { Component, computed, inject, signal } from '@angular/core';
+import { Component, DestroyRef, computed, inject, signal } from '@angular/core';
 import { Router } from '@angular/router';
 import { TranslateModule, TranslateService } from '@ngx-translate/core';
 import { toObservable } from '@angular/core/rxjs-interop';
@@ -38,6 +38,11 @@ export class ProtocolParticipantsComponent {
   private studyConfig = inject(StudyConfigStoreService);
 
   readonly matrix = signal<ProtocolMatrix | null>(null);
+  /**
+   * The columns of the table. The booking that opens between the two laboratory sessions is a part of the "experimental sessions" item
+   * (the participant page shows it there), so it is not a column of its own: after the sessions it would only suggest a wrong order.
+   */
+  readonly columns = computed(() => (this.matrix()?.steps ?? []).filter((s) => !(s.stepType === 'SLOT_BOOKING' && s.afterReviewSession)));
   /** The legend explains the work-state icons only when some Sheets task has them. */
   readonly hasSheetsStep = computed(() => (this.matrix()?.participants ?? []).some((p) => Object.values(p.statuses).some((c) => !!c.activity)));
   readonly loading = signal(false);
@@ -61,8 +66,61 @@ export class ProtocolParticipantsComponent {
     const t = this.taskFilter();
     if (t === 'none') ps = ps.filter((p) => p.taskId == null);
     else if (t) ps = ps.filter((p) => String(p.taskId) === t);
+    // PR and mode: a participant matches when one of their sessions has that PR and/or that mode (both set = the same session has both).
+    const pr = this.reviewPrFilter();
+    const mode = this.reviewModeFilter();
+    if (pr || mode) {
+      ps = ps.filter((p) => (p.review?.sessions ?? []).some((x) => (!pr || String(x.prConfigId) === pr) && (!mode || x.mode === mode)));
+    }
     return ps;
   });
+
+  // ── Code Review assignment: which PR and which mode every participant gets ──
+  readonly hasReview = computed(() => this.matrix()?.reviewDesign === true);
+  /** '' = every PR, otherwise a PR id. */
+  readonly reviewPrFilter = signal<string>('');
+  /** '' = every mode, otherwise REPORT / HYBRID / AI. */
+  readonly reviewModeFilter = signal<string>('');
+  readonly reviewPrOptions = computed<SelectOption[]>(() => {
+    this.lang();
+    return [
+      { value: '', label: this.translate.instant('PROTOCOL_PROGRESS.REVIEW_ALL_PRS') },
+      ...(this.matrix()?.reviewPrs ?? []).map((p) => ({ value: String(p.id), label: p.label })),
+    ];
+  });
+  readonly reviewModeOptions = computed<SelectOption[]>(() => {
+    this.lang();
+    const en = (this.translate.currentLang || 'sr') === 'en';
+    return [
+      { value: '', label: this.translate.instant('PROTOCOL_PROGRESS.REVIEW_ALL_MODES') },
+      ...(this.matrix()?.reviewModes ?? []).map((m) => ({ value: m.code, label: en ? m.labelEn : m.labelSr })),
+    ];
+  });
+  /** Participants whose assignment is not known yet (no group). */
+  readonly reviewUnknown = computed(() => (this.matrix()?.participants ?? []).filter((p) => !p.review?.sessions?.length).length);
+  /** PR x mode: how many sessions are assigned to each combination (all participants), for the balance check. */
+  readonly reviewCombos = computed(() => {
+    const m = this.matrix();
+    if (!m?.reviewDesign) return null;
+    const modes = (m.reviewModes ?? []).filter((x) => m.participants.some((p) => p.review?.sessions?.some((s) => s.mode === x.code)));
+    const prs = m.reviewPrs ?? [];
+    if (!prs.length || !modes.length) return null;
+    const rows = prs.map((pr) => ({
+      id: pr.id, label: pr.label,
+      cells: modes.map((md) => m.participants.filter((p) => p.review?.sessions?.some((s) => s.prConfigId === pr.id && s.mode === md.code)).length),
+    }));
+    return { modes, rows };
+  });
+  clearReviewFilters(): void {
+    this.reviewPrFilter.set('');
+    this.reviewModeFilter.set('');
+  }
+  modeLabelOf(m: { labelSr: string; labelEn: string }): string {
+    return (this.translate.currentLang || 'sr') === 'en' ? m.labelEn : m.labelSr;
+  }
+  modeLabel(s: { modeLabelSr: string; modeLabelEn: string }): string {
+    return (this.translate.currentLang || 'sr') === 'en' ? s.modeLabelEn : s.modeLabelSr;
+  }
   readonly withoutGroup = computed(() => (this.matrix()?.participants ?? []).filter((p) => p.groupId == null && !p.started));
 
   // ── study tasks (A / B ...): the second factor, drawn inside every group ──
@@ -132,7 +190,8 @@ export class ProtocolParticipantsComponent {
   });
 
   // ── Code Review step: which PR each participant reviews ──
-  readonly isCodeReview = computed(() => this.studyConfig.protocolTaskKind() === 'CODE_REVIEW');
+  // In the laboratory design the PRs belong to the group's sequence, so no PR is picked per participant.
+  readonly isCodeReview = computed(() => this.studyConfig.protocolTaskKind() === 'CODE_REVIEW' && !this.matrix()?.labDesign);
   readonly prOptions = computed<SelectOption[]>(() => {
     this.lang();
     return [
@@ -141,6 +200,17 @@ export class ProtocolParticipantsComponent {
     ];
   });
   /** A participant cannot be started on a Code Review protocol until they have a PR to review. */
+  /** Laboratory design: the dataset for the statistical analysis (one row per participant and review session). */
+  async downloadDataset(): Promise<void> {
+    const researchId = this.scope.selectedResearchId();
+    if (researchId == null) return;
+    try {
+      await this.api.downloadAnalysisDataset(researchId);
+    } catch {
+      this.message.set({ key: 'PROTOCOL_PROGRESS.ERR_GENERIC', tone: 'error' });
+    }
+  }
+
   needsPr(p: ProtocolMatrixParticipant): boolean {
     return this.isCodeReview() && p.prConfigId == null;
   }
@@ -164,7 +234,8 @@ export class ProtocolParticipantsComponent {
     if (!m) return [];
     const out: { step: ProtocolMatrixStep; count: number }[] = [];
     m.steps.forEach((step, i) => {
-      if (step.stepType !== 'EXPERIMENT') return;
+      // The experiment (the participants' task) and a time slot booking step can both be sent to everybody who is ready.
+      if (step.stepType !== 'EXPERIMENT' && step.stepType !== 'SLOT_BOOKING') return;
       const earlier = m.steps.slice(0, i);
       const count = m.participants.filter((p) => p.started
         && ['NOT_REACHED', 'PENDING', 'SCHEDULED'].includes(this.statusOf(p, step.id))
@@ -244,6 +315,12 @@ export class ProtocolParticipantsComponent {
     toObservable(this.scope.selectedResearchId).subscribe((id) => {
       if (id != null) this.load(id);
     });
+    // The matrix follows the participants live: quiet refresh every few seconds while the tab is visible.
+    const timer = setInterval(() => {
+      const id = this.scope.selectedResearchId();
+      if (id != null && !document.hidden) void this.load(id, true);
+    }, 5000);
+    inject(DestroyRef).onDestroy(() => clearInterval(timer));
   }
 
   /** How many participants there are and how many already have a code. */
@@ -257,16 +334,18 @@ export class ProtocolParticipantsComponent {
     if (id != null) await this.load(id);
   }
 
-  async load(researchId: number): Promise<void> {
-    this.loading.set(true);
-    this.error.set(false);
+  async load(researchId: number, silent = false): Promise<void> {
+    if (!silent) {
+      this.loading.set(true);
+      this.error.set(false);
+    }
     try {
       this.matrix.set(await this.api.getProtocolMatrix(researchId));
       void this.loadOutbox(researchId);
     } catch {
-      this.error.set(true);
+      if (!silent) this.error.set(true);
     } finally {
-      this.loading.set(false);
+      if (!silent) this.loading.set(false);
     }
   }
 
@@ -278,27 +357,53 @@ export class ProtocolParticipantsComponent {
     return p.statuses[stepId]?.status ?? 'NOT_REACHED';
   }
 
+  /** The participant refused to take part at the informed consent: their consent circle turns red. */
+  declined(p: ProtocolMatrixParticipant): boolean {
+    return p.exclusionReason === 'CONSENT_DECLINED';
+  }
+
+  private isDeclinedCell(p: ProtocolMatrixParticipant, stepId: number): boolean {
+    return this.declined(p) && this.matrix()?.steps.find((s) => s.id === stepId)?.stepType === 'CONSENT';
+  }
+
+  hasDeclined(): boolean {
+    return !!this.matrix()?.participants.some((p) => this.declined(p));
+  }
+
   cellClass(p: ProtocolMatrixParticipant, stepId: number): string {
+    if (this.isDeclinedCell(p, stepId)) return 'cell cell--DECLINED';
     const a = p.statuses[stepId]?.activity;
     return 'cell cell--' + this.statusOf(p, stepId) + (a ? ' cell--act-' + a : '');
   }
 
   /** The icon: a sent Sheets task shows whether the participant has started / is working. */
   cellIcon(p: ProtocolMatrixParticipant, stepId: number): string {
+    if (this.isDeclinedCell(p, stepId)) return '✕';
     const st = this.statusOf(p, stepId);
     const a = p.statuses[stepId]?.activity;
-    if (st === 'SENT' && a === 'WORKING') return '✎';
+    if (st === 'SENT' && (a === 'WORKING' || a === 'INTERVIEW_DRAFT')) return '✎';
     if (st === 'SENT' && a === 'STARTED') return '▸';
     return this.statusIcon(st);
   }
 
   cellTitle(p: ProtocolMatrixParticipant, stepId: number): string {
+    if (this.isDeclinedCell(p, stepId)) return this.translate.instant('PROTOCOL_PROGRESS.DECLINED_TITLE');
     const c = p.statuses[stepId];
-    const base = this.translate.instant('PROTOCOL_PROGRESS.STATUS_' + (c?.status ?? 'NOT_REACHED'));
-    const label = c?.activity ? base + ' - ' + this.translate.instant('PROTOCOL_PROGRESS.ACTIVITY_' + c.activity) : base;
+    // An interview that is waiting is not "sent" to anybody: it waits for the researcher to hold it.
+    const isInterview = this.matrix()?.steps.find((s) => s.id === stepId)?.interview === true;
+    const base = this.translate.instant(c?.status === 'SENT' && isInterview ? 'PROTOCOL_PROGRESS.STATUS_SENT_INTERVIEW' : 'PROTOCOL_PROGRESS.STATUS_' + (c?.status ?? 'NOT_REACHED'));
+    let label = c?.activity ? base + ' - ' + this.translate.instant('PROTOCOL_PROGRESS.ACTIVITY_' + c.activity) : base;
+    // Laboratory design: where the participant is in their two review sessions.
+    if (p.lab?.length && this.matrix()?.steps.find((s) => s.id === stepId)?.stepType === 'EXPERIMENT') {
+      label += ' - ' + p.lab.map((l) => `${l.order}: ${this.translate.instant('PROTOCOL_PROGRESS.LAB_STATE_' + l.state)}`).join(', ');
+    }
     const when = c?.completedAt ?? c?.scheduledFor ?? c?.sentAt;
     const started = c?.startedAt ? ` · ${this.translate.instant('PROTOCOL_PROGRESS.STARTED_AT')} ${new Date(c.startedAt).toLocaleString()}` : '';
-    return (when ? `${label} · ${new Date(when).toLocaleString()}` : label) + started;
+    // A booked slot: the moment of the slot itself (Belgrade time), not the moment the booking was made.
+    const slot = c?.activity === 'BOOKED' && c.activityAt
+      ? ` · ${new Intl.DateTimeFormat(this.translate.currentLang === 'en' ? 'en-GB' : 'sr-Latn-RS', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Europe/Belgrade' }).format(new Date(c.activityAt))}`
+      : '';
+    return (when ? `${label} · ${new Date(when).toLocaleString()}` : label) + started + slot;
   }
 
   statusIcon(status: ProtocolProgressStatus): string {
@@ -321,7 +426,7 @@ export class ProtocolParticipantsComponent {
       this.message.set({ key: 'PROTOCOL_PROGRESS.MSG_STARTED', tone: 'ok' });
       return;
     }
-    const known = ['NO_EMAIL', 'EMAIL_FAILED', 'EMPTY_PROTOCOL', 'NOT_PROTOCOL', 'GROUP_REQUIRED', 'TASK_REQUIRED', 'NO_TEMPLATE', 'NO_TASK_ASSIGNED', 'NO_FORM_URL', 'NO_WORKBOOK', 'TASK_KIND_NOT_AVAILABLE', 'NO_PR_ASSIGNED', 'NO_MODE', 'NO_INTRO_PR'];
+    const known = ['NO_EMAIL', 'EMAIL_FAILED', 'EMPTY_PROTOCOL', 'NOT_PROTOCOL', 'GROUP_REQUIRED', 'TASK_REQUIRED', 'NO_TEMPLATE', 'NO_TASK_ASSIGNED', 'NO_FORM_URL', 'NO_WORKBOOK', 'NO_CODE_TEMPLATE', 'TASK_KIND_NOT_AVAILABLE', 'NO_PR_ASSIGNED', 'NO_MODE', 'NO_INTRO_PR', 'NO_SLOTS_AVAILABLE', 'NO_SEQUENCE', 'NO_MATERIAL'];
     this.message.set({
       key: known.includes(result.reason ?? '') ? 'PROTOCOL_PROGRESS.ERR_' + result.reason : 'PROTOCOL_PROGRESS.ERR_GENERIC',
       tone: 'error',

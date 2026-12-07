@@ -1,20 +1,22 @@
-import { Component, effect, inject, input, signal, untracked } from '@angular/core';
+import { Component, DestroyRef, effect, inject, input, signal, untracked } from '@angular/core';
 import { DatePipe } from '@angular/common';
 import { TranslateModule } from '@ngx-translate/core';
 import { AdminApiService, ExperimentalSessionWorkRow } from '../../services/admin-api.service';
 
 /**
  * Who worked a task on this experimental session's day (and group): read from the tasks themselves (Sheets: pressed Start;
- * Generic task: opened it), so the researcher does not add anybody by hand. Read-only.
+ * Generic task: opened it), so the researcher does not add anybody by hand. Read-only. In a PROTOCOL research the people who
+ * sit in a termin are shown under that termin, so this card ("outside a termin") lists only the others and hides when empty.
  */
 @Component({
   selector: 'app-session-work',
   standalone: true,
   imports: [TranslateModule, DatePipe],
   template: `
+    @if (!(outsideSlots() && !error() && !rows()?.length)) {
     <section class="work">
-      <h3 class="work-heading">{{ 'EXPERIMENTAL_SESSIONS.WORK_HEADING' | translate }}</h3>
-      <p class="work-hint">{{ 'EXPERIMENTAL_SESSIONS.WORK_HINT' | translate }}</p>
+      <h3 class="work-heading">{{ (outsideSlots() ? 'EXPERIMENTAL_SESSIONS.WORK_HEADING_OUTSIDE' : 'EXPERIMENTAL_SESSIONS.WORK_HEADING') | translate }}</h3>
+      <p class="work-hint">{{ (outsideSlots() ? 'EXPERIMENTAL_SESSIONS.WORK_HINT_OUTSIDE' : 'EXPERIMENTAL_SESSIONS.WORK_HINT') | translate }}</p>
       @if (error()) {
         <div class="empty-state">{{ 'COMMON.LOAD_ERROR' | translate }}</div>
       } @else {
@@ -54,6 +56,7 @@ import { AdminApiService, ExperimentalSessionWorkRow } from '../../services/admi
        }
       }
     </section>
+    }
   `,
   styles: [`
     .work { margin: 24px 0; }
@@ -71,12 +74,17 @@ export class SessionWorkComponent {
   readonly sessionId = input.required<number>();
   /** Bumped by the page when the group of the session was saved. */
   readonly refreshKey = input(0);
+  /** PROTOCOL research: the termini show their own people, this card keeps only those outside every termin. */
+  readonly outsideSlots = input(false);
+  private destroyRef = inject(DestroyRef);
   readonly rows = signal<ExperimentalSessionWorkRow[] | null>(null);
   readonly error = signal(false);
 
   constructor() {
     // reading the inputs is tracked; the loading itself writes signals, so it runs untracked
     effect(() => { const id = this.sessionId(); this.refreshKey(); untracked(() => { void this.load(id); }); });
+    const timer = setInterval(() => { if (!document.hidden) void this.load(this.sessionId()); }, 30_000);
+    this.destroyRef.onDestroy(() => clearInterval(timer));
   }
 
   private async load(id: number): Promise<void> {

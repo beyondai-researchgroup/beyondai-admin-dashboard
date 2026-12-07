@@ -8,20 +8,20 @@ import { SelectComponent, SelectOption } from '../shared/select/select.component
 import { PrReviewTaskComponent } from './pr-review-task/pr-review-task.component';
 import { GoogleFormsTaskComponent } from './google-forms-task/google-forms-task.component';
 import { GenericTaskComponent } from './generic-task/generic-task.component';
+import { ModuleTaskComponent } from './module-task/module-task.component';
 import { LoadingSpinnerComponent } from '../shared/loading-spinner/loading-spinner.component';
 
 /**
- * "Task Configuration" (Phase 1 of the task-type project, 2026-08-19) — replaces the old
- * standalone "PR Configuration" page. A research now picks a Task Type here; the layout below
- * the picker switches to whichever child component matches (`PrReviewTaskComponent` is the old
- * PR Config page's content, unchanged; `GoogleFormsTaskComponent`/`GenericTaskComponent` are
- * stubs today, filled in by later phases). Adding a future 4th task type is: one more entry in
- * the backend's `TASK_TYPES` allowlist, one more small component, one more `@case` here.
+ * "Zadatak" (was "Task Configuration", 2026-08-19; the one place a research's task is defined since 2026-11). A research picks its task type
+ * here — Pull Request review, Google Forms, a generic task, tables (sheets app) or a programmer task (code app) — and the layout below
+ * the picker switches to whichever child component matches. For the last two the research's menu entries (Tabele / Programerski zadaci) follow
+ * the type, so there are no separate switches in Configuration any more. Adding another type: one more entry in the backend's `TASK_TYPES`,
+ * one more small component, one more `@case` here.
  */
 @Component({
   selector: 'app-task-config',
   standalone: true,
-  imports: [TranslateModule, SelectComponent, PrReviewTaskComponent, GoogleFormsTaskComponent, GenericTaskComponent, LoadingSpinnerComponent],
+  imports: [TranslateModule, SelectComponent, PrReviewTaskComponent, GoogleFormsTaskComponent, GenericTaskComponent, ModuleTaskComponent, LoadingSpinnerComponent],
   templateUrl: './task-config.component.html',
   styleUrl: './task-config.component.scss',
 })
@@ -38,7 +38,7 @@ export class TaskConfigComponent {
   readonly saveError = signal(false);
 
   readonly taskType = signal<TaskType>('PR_REVIEW');
-  readonly taskTypes = signal<TaskType[]>(['PR_REVIEW', 'GOOGLE_FORMS', 'GENERIC']);
+  readonly taskTypes = signal<TaskType[]>(['PR_REVIEW', 'GOOGLE_FORMS', 'GENERIC', 'SHEETS', 'CODING']);
 
   readonly taskTypeOptions = computed<SelectOption[]>(() =>
     this.taskTypes().map((t) => ({ value: t, label: this.optionLabel(t) }))
@@ -78,6 +78,8 @@ export class TaskConfigComponent {
 
     try {
       await this.api.updateTaskType(researchId, newType);
+      // the menu (tables / programmer task entries) follows the type
+      await this.studyConfigStore.refresh(researchId);
     } catch {
       this.taskType.set(previous);
       this.saveError.set(true);
@@ -91,6 +93,8 @@ export class TaskConfigComponent {
     if (t === 'PR_REVIEW') return this.translate.instant('TASK_CONFIG.TASK_TYPE_OPTION_PR_REVIEW');
     if (t === 'GOOGLE_FORMS') return this.translate.instant('TASK_CONFIG.TASK_TYPE_OPTION_GOOGLE_FORMS');
     if (t === 'GENERIC') return this.translate.instant('TASK_CONFIG.TASK_TYPE_OPTION_GENERIC');
+    if (t === 'SHEETS') return this.translate.instant('TASK_CONFIG.TASK_TYPE_OPTION_SHEETS');
+    if (t === 'CODING') return this.translate.instant('TASK_CONFIG.TASK_TYPE_OPTION_CODING');
     return t;
   }
 }

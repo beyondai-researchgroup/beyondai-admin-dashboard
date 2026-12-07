@@ -41,6 +41,11 @@ export class StudyConfigStoreService {
   readonly usesDemographics = signal(false);
   /** Excel-like tables (2026-10) — drives the "Tabele" nav entry. Fails closed on a fetch error (opt-in). */
   readonly usesSheets = signal(false);
+  /** Programming tasks (2026-11) — drives the "Programski zadaci" nav entry. Fails closed. */
+  readonly usesCode = signal(false);
+  /** Live EEG page (2026-11): the nav entry shows only for a research that records EEG with the recognised device. Fails closed. */
+  readonly usesEeg = signal(false);
+  readonly eegDeviceType = signal<string | null>(null);
 
   /** 'CLASSIC' = the original BeyondAI flow driven by the switches above (every research that
    *  existed before the protocol feature); 'PROTOCOL' = a researcher-defined step list. Fails open to
@@ -51,6 +56,10 @@ export class StudyConfigStoreService {
   readonly protocolStepTypes = signal<string[]>([]);
   /** Task kind of the protocol's EXPERIMENT step (GENERIC_TASK / GOOGLE_FORM / SHEETS / CODE_REVIEW), or null. */
   readonly protocolTaskKind = signal<string | null>(null);
+  /** The protocol's Code Review step holds a review queue (one person reviews several PRs, each started by themselves). */
+  readonly protocolHasReviewQueue = signal(false);
+  /** The protocol's Code Review step is the laboratory design (two sessions per participant with their own results). */
+  readonly protocolLabMode = signal(false);
   readonly isProtocol = computed(() => this.flowMode() === 'PROTOCOL');
   /** false while the study wizard that created a PROTOCOL research is unfinished (fails open to true). */
   readonly setupComplete = signal(true);
@@ -89,6 +98,9 @@ export class StudyConfigStoreService {
       this.tracksParticipants.set(cfg.tracksParticipants);
       this.usesDemographics.set(cfg.usesDemographics);
       this.usesSheets.set(cfg.usesSheets);
+      this.usesCode.set(!!cfg.usesCode);
+      this.usesEeg.set(!!cfg.usesEeg);
+      this.eegDeviceType.set(cfg.eegDeviceType ?? null);
       this.flowMode.set(cfg.flowMode === 'PROTOCOL' ? 'PROTOCOL' : 'CLASSIC');
       this.setupComplete.set(cfg.setupComplete !== false);
       this.groupCount.set(cfg.groupCount ?? 0);
@@ -103,6 +115,9 @@ export class StudyConfigStoreService {
       this.tracksParticipants.set(true);
       this.usesDemographics.set(false);
       this.usesSheets.set(false);
+      this.usesCode.set(false);
+      this.usesEeg.set(false);
+      this.eegDeviceType.set(null);
     }
 
     if (this.flowMode() === 'PROTOCOL') {
@@ -110,13 +125,19 @@ export class StudyConfigStoreService {
         const protocol = await this.api.getProtocol(researchId);
         this.protocolStepTypes.set(protocol.steps.map((s) => s.stepType));
         this.protocolTaskKind.set(protocol.steps.find((s) => s.stepType === 'EXPERIMENT')?.config?.taskKind ?? null);
+        this.protocolHasReviewQueue.set(protocol.steps.some((s) => s.stepType === 'EXPERIMENT' && (s.config?.reviewQueue?.length ?? 0) > 0));
+        this.protocolLabMode.set(protocol.steps.some((s) => s.stepType === 'EXPERIMENT' && s.config?.labMode === true));
       } catch {
+        this.protocolLabMode.set(false);
         this.protocolStepTypes.set([]);
         this.protocolTaskKind.set(null);
+        this.protocolHasReviewQueue.set(false);
       }
     } else {
       this.protocolStepTypes.set([]);
       this.protocolTaskKind.set(null);
+      this.protocolHasReviewQueue.set(false);
+      this.protocolLabMode.set(false);
     }
 
     try {

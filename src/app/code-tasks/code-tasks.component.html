@@ -1,0 +1,228 @@
+<div class="page-header page-header--row">
+  <div>
+    <h2>{{ 'CODE_TASKS.TITLE' | translate }}</h2>
+    <p>{{ 'CODE_TASKS.HINT' | translate }}</p>
+  </div>
+  @if (overview(); as hd) {
+    @if (hd.usesCode && participants().length) {
+      <div class="header-actions">
+        <button type="button" class="btn-ghost" [disabled]="exportBusy() !== null" (click)="exportFile('csv')">
+          {{ (exportBusy() === 'csv' ? 'CODE_TASKS.EXPORTING' : 'CODE_TASKS.EXPORT_CSV') | translate }}
+        </button>
+        @if (hasGroups()) {
+          <app-select class="zip-group" [options]="zipGroupOptions()" [value]="zipGroup()" (valueChange)="zipGroup.set('' + $event)"></app-select>
+        }
+        <button type="button" class="btn-ghost" [disabled]="exportBusy() !== null" (click)="exportFile('zip')">
+          {{ (exportBusy() === 'zip' ? 'CODE_TASKS.EXPORTING' : 'CODE_TASKS.EXPORT_ZIP') | translate }}
+        </button>
+      </div>
+    }
+  }
+</div>
+
+@if (loading() && !overview()) {
+  <app-loading-spinner></app-loading-spinner>
+} @else if (loadError()) {
+  <div class="empty-state">{{ 'COMMON.LOAD_ERROR' | translate }}</div>
+} @else {
+  @if (overview(); as o) {
+    @if (!o.usesCode) {
+      <div class="empty-state">{{ 'CODE_TASKS.NOT_ENABLED' | translate }}</div>
+    } @else {
+      <section class="card block">
+        <div class="block-head">
+          <div>
+            <h3>{{ 'CODE_TASKS.SECTION_TEMPLATES' | translate }}</h3>
+            <p class="muted">{{ 'CODE_TASKS.TEMPLATES_HINT' | translate }}</p>
+          </div>
+          @if (o.canWrite && !creating()) {
+            <button type="button" class="btn-primary form-submit" (click)="startCreate()">{{ 'CODE_TASKS.NEW_TEMPLATE' | translate }}</button>
+          }
+        </div>
+
+        @if (creating()) {
+          <div class="create-form">
+            <label class="field">
+              <span class="field-label">{{ 'CODE_TASKS.FIELD_LABEL' | translate }}</span>
+              <input type="text" class="text-input" maxlength="150" [value]="newLabel()" (input)="newLabel.set($any($event.target).value)" />
+            </label>
+            @if (o.groups.length) {
+              <div class="field">
+                <span class="field-label">{{ 'CODE_TASKS.FIELD_GROUP' | translate }}</span>
+                <app-select [options]="groupOptions()" [value]="newGroup()" (valueChange)="newGroup.set('' + $event)"></app-select>
+              </div>
+            }
+            @if (o.tasks.length) {
+              <div class="field">
+                <span class="field-label">{{ 'CODE_TASKS.FIELD_TASK' | translate }}</span>
+                <app-select [options]="taskOptions()" [value]="newTask()" (valueChange)="newTask.set('' + $event)"></app-select>
+              </div>
+            }
+            <div class="create-actions">
+              <button type="button" class="btn-primary form-submit" [disabled]="!newLabel().trim()" (click)="create()">{{ 'CODE_TASKS.CREATE' | translate }}</button>
+              <button type="button" class="btn-ghost" (click)="creating.set(false)">{{ 'CODE_TASKS.CANCEL' | translate }}</button>
+              @if (createError()) { <span class="field-error">{{ createError() }}</span> }
+            </div>
+          </div>
+        }
+
+        @if (!templates().length) {
+          <div class="empty-state">{{ 'CODE_TASKS.NO_TEMPLATES' | translate }}</div>
+        } @else {
+          <ul class="template-list">
+            @for (t of templates(); track t.id) {
+              <li class="template-row">
+                <div class="template-info">
+                  <strong>{{ templateName(t) }}</strong>
+                  <span class="muted">{{ slotText(t) }}</span>
+                  <span class="muted">{{ 'CODE_TASKS.TEMPLATE_STATS' | translate: { entries: t.entryCount, submitted: t.submittedCount } }}</span>
+                </div>
+                @if (o.canWrite) {
+                  <div class="actions">
+                    <button type="button" class="btn-ghost btn-ghost--small" (click)="edit(t)">{{ 'CODE_TASKS.EDIT' | translate }}</button>
+                    <button type="button" class="btn-ghost btn-ghost--small" (click)="copy(t)">{{ 'CODE_TASKS.COPY' | translate }}</button>
+                    <button type="button" class="btn-ghost btn-ghost--small danger" [disabled]="t.entryCount > 0" (click)="remove(t)">{{ 'CODE_TASKS.DELETE' | translate }}</button>
+                  </div>
+                }
+              </li>
+            }
+          </ul>
+        }
+      </section>
+
+      <section class="card block">
+        <div class="block-head">
+          <h3>{{ 'CODE_TASKS.SECTION_PARTICIPANTS' | translate }}</h3>
+          <div class="summary-actions">
+            @if (o.canWrite && bulkTargets() > 0) {
+              <button type="button" class="btn-primary form-submit" [disabled]="bulkBusy()" (click)="sendAll()">
+                {{ (bulkBusy() ? 'CODE_TASKS.SENDING' : 'CODE_TASKS.SEND_ALL') | translate: { count: bulkTargets() } }}
+              </button>
+            }
+          </div>
+        </div>
+        @if (message(); as m) {
+          <p [class.field-success]="m.tone === 'ok'" [class.field-error]="m.tone === 'error'">{{ m.text }}</p>
+        }
+        @if (withoutTemplate() > 0) {
+          <p class="field-error">{{ 'CODE_TASKS.WARN_NO_TEMPLATE' | translate: { count: withoutTemplate() } }}</p>
+        }
+        @if (!participants().length) {
+          <div class="empty-state">{{ 'CODE_TASKS.NO_PARTICIPANTS' | translate }}</div>
+        } @else {
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>{{ 'CODE_TASKS.COL_PARTICIPANT' | translate }}</th>
+                  @if (anyGroup()) { <th>{{ 'CODE_TASKS.COL_GROUP' | translate }}</th> }
+                  @if (anyTask()) { <th>{{ 'CODE_TASKS.COL_TASK' | translate }}</th> }
+                  <th>{{ 'CODE_TASKS.COL_TEMPLATE' | translate }}</th>
+                  <th>{{ 'CODE_TASKS.COL_LINK' | translate }}</th>
+                  <th>{{ 'CODE_TASKS.COL_WORK' | translate }}</th>
+                  <th>{{ 'CODE_TASKS.COL_RUNS' | translate }}</th>
+                  <th>{{ 'CODE_TASKS.COL_TIME' | translate }}</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (p of participants(); track p.participantId) {
+                  <tr>
+                    <td>{{ p.participantId }}</td>
+                    @if (anyGroup()) { <td>{{ p.groupName ?? '' }}</td> }
+                    @if (anyTask()) { <td>{{ p.taskName ?? '' }}</td> }
+                    <td>
+                      @if (p.noTemplate) { <span class="warn">{{ 'CODE_TASKS.NO_TEMPLATE' | translate }}</span> } @else { {{ p.templateLabel }} }
+                    </td>
+                    <td>
+                      @if (!p.link) {
+                        <span class="muted">{{ 'CODE_TASKS.NO_LINK' | translate }}</span>
+                      } @else if (p.link.expired) {
+                        <span class="warn">{{ 'CODE_TASKS.LINK_EXPIRED' | translate }}</span>
+                      } @else {
+                        <span class="muted">{{ 'CODE_TASKS.LINK_VALID' | translate: { date: (p.link.expiresAt | date: 'dd.MM.yyyy.') } }}</span>
+                      }
+                    </td>
+                    <td><span class="pill" [class]="'pill ' + workClass(p)">{{ workKey(p) | translate }}</span></td>
+                    <td>
+                      @if (p.entry) { {{ 'CODE_TASKS.RUNS_VALUE' | translate: { runs: p.entry.runs, errors: p.entry.compileErrors } }} }
+                    </td>
+                    <td>
+                      @if (p.entry && p.entry.durationMin != null) { {{ 'CODE_TASKS.MINUTES' | translate: { n: p.entry.durationMin } }} }
+                    </td>
+                    <td>
+                      <div class="actions">
+                        @if (o.canWrite && p.entry?.status !== 'SUBMITTED' && !p.noTemplate) {
+                          <button type="button" class="btn-ghost btn-ghost--small" [disabled]="!p.hasEmail || busyId() === p.participantId" (click)="sendLink(p)">
+                            {{ (p.link ? 'CODE_TASKS.RESEND_LINK' : 'CODE_TASKS.SEND_LINK') | translate }}
+                          </button>
+                          <button type="button" class="btn-ghost btn-ghost--small" (click)="copyLink(p)">
+                            {{ (copiedId() === p.participantId ? 'CODE_TASKS.COPIED' : 'CODE_TASKS.COPY_LINK') | translate }}
+                          </button>
+                        }
+                        @if (p.entry) {
+                          <button type="button" class="btn-ghost btn-ghost--small" (click)="openWork(p)">{{ 'CODE_TASKS.VIEW_WORK' | translate }}</button>
+                        }
+                      </div>
+                    </td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        }
+      </section>
+    }
+  }
+}
+
+@if (viewing(); as v) {
+  <div class="modal-backdrop" (click)="closeWork()">
+    <div class="modal-card" (click)="$event.stopPropagation()" role="dialog" aria-modal="true">
+      <div class="modal-head">
+        <h3>{{ 'CODE_TASKS.WORK_TITLE' | translate: { id: v.participantId } }}</h3>
+        <button type="button" class="btn-ghost" (click)="closeWork()">{{ 'CODE_TASKS.WORK_CLOSE' | translate }}</button>
+      </div>
+      @if (!v.entry) {
+        <p class="muted">{{ 'CODE_TASKS.WORK_NO_ENTRY' | translate }}</p>
+      } @else {
+        <h4>{{ 'CODE_TASKS.WORK_CODE' | translate }}</h4>
+        <app-csharp-editor [content]="v.entry.code" [readOnly]="true"></app-csharp-editor>
+
+        @if (statRows().length) {
+          <h4>{{ 'CODE_TASKS.WORK_STATS' | translate }}</h4>
+          <dl class="stats">
+            @for (s of statRows(); track s.label) {
+              <div class="stat"><dt>{{ s.label | translate }}</dt><dd>{{ s.value }}</dd></div>
+            }
+          </dl>
+        }
+
+        @if (v.entry.snapshots.length > 1) {
+          <h4>{{ 'CODE_TASKS.WORK_SNAPSHOTS' | translate }}</h4>
+          <div class="snapshot-bar">
+            <input type="range" min="0" [max]="v.entry.snapshots.length - 1" step="1" [value]="snapshotIndex()" (input)="setSnapshot($any($event.target).value)" />
+            <span class="muted">
+              {{ 'CODE_TASKS.WORK_SNAPSHOT_N' | translate: { n: snapshotIndex() + 1, total: v.entry.snapshots.length } }}
+              @if (snapshot(); as sn) { · {{ sn.at | date: 'dd.MM.yyyy. HH:mm:ss' }} }
+            </span>
+          </div>
+          @if (snapshot(); as sn) {
+            <app-csharp-editor [content]="sn.code" [readOnly]="true"></app-csharp-editor>
+          }
+        }
+
+        <h4>{{ 'CODE_TASKS.WORK_EVENTS' | translate }}</h4>
+        @if (!timeline().length) {
+          <p class="muted">{{ 'CODE_TASKS.NO_EVENTS' | translate }}</p>
+        } @else {
+          <ul class="timeline">
+            @for (e of timeline(); track i; let i = $index) {
+              <li><span class="muted">{{ e.at | date: 'HH:mm:ss' }}</span> <strong>{{ eventLabel(e.type) }}</strong> <span class="muted">{{ eventDetail(e) }}</span></li>
+            }
+          </ul>
+        }
+      }
+    </div>
+  </div>
+}

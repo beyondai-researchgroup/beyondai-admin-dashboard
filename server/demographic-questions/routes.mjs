@@ -83,7 +83,7 @@ router.get('/:researchId', async (req, res) => {
     await seedDefaultsIfEmpty(sql, id);
 
     const questions = await sql`
-      SELECT "Id","SortOrder","QuestionType","PromptSr","PromptEn" FROM "DemographicQuestion"
+      SELECT "Id","SortOrder","QuestionType","PromptSr","PromptEn","ShowIfOptionId" FROM "DemographicQuestion"
       WHERE "ResearchId" = ${id} ORDER BY "SortOrder"
     `;
     const qIds = questions.map((q) => q.Id);
@@ -91,16 +91,22 @@ router.get('/:researchId', async (req, res) => {
       ? await sql`SELECT "Id","QuestionId","SortOrder","LabelSr","LabelEn","IsOtherSpecify" FROM "DemographicQuestionOption" WHERE "QuestionId" = ANY(${qIds}) ORDER BY "SortOrder"`
       : [];
     const optionsByQuestion = new Map();
+    const optionOwner = new Map();
     for (const o of options) {
       const list = optionsByQuestion.get(o.QuestionId) ?? [];
       list.push({ id: o.Id, labelSr: o.LabelSr, labelEn: o.LabelEn, isOtherSpecify: o.IsOtherSpecify });
       optionsByQuestion.set(o.QuestionId, list);
+      optionOwner.set(o.Id, o.QuestionId);
     }
 
     res.json({
       questions: questions.map((q) => ({
         id: q.Id, type: q.QuestionType, promptSr: q.PromptSr, promptEn: q.PromptEn,
         options: optionsByQuestion.get(q.Id) ?? [],
+        // The question is shown only when this option of an earlier question was picked (null = always shown).
+        showIf: q.ShowIfOptionId != null && optionOwner.has(q.ShowIfOptionId)
+          ? { questionId: optionOwner.get(q.ShowIfOptionId), optionId: q.ShowIfOptionId }
+          : null,
       })),
     });
   } catch (err) {
@@ -130,7 +136,8 @@ router.put('/:researchId', async (req, res) => {
     res.status(400).json({ error: `questions must be a non-empty array (up to ${MAX_QUESTIONS} entries)` });
     return;
   }
-  for (const q of questions) {
+  for (let qi = 0; qi < questions.length; qi++) {
+    const q = questions[qi];
     if (!QUESTION_TYPES.includes(q?.type)) {
       res.status(400).json({ error: 'Each question needs a valid type (TEXT or SINGLE_CHOICE)' });
       return;
@@ -149,6 +156,20 @@ router.put('/:researchId', async (req, res) => {
           res.status(400).json({ error: `Each option needs non-empty labelSr/labelEn (up to ${MAX_LABEL_LENGTH} characters)` });
           return;
         }
+      }
+    }
+    // A condition points at an option of an EARLIER single-choice question of the same payload (by position, because new
+    // questions and options have no ids yet): { questionIndex, optionIndex }.
+    if (q.showIf != null) {
+      const { questionIndex, optionIndex } = q.showIf;
+      const trigger = Number.isInteger(questionIndex) ? questions[questionIndex] : null;
+      if (!trigger || questionIndex < 0 || questionIndex >= qi) {
+        res.status(400).json({ error: 'INVALID_CONDITION', detail: 'A question can depend only on an earlier question' });
+        return;
+      }
+      if (trigger.type !== 'SINGLE_CHOICE' || !Number.isInteger(optionIndex) || optionIndex < 0 || optionIndex >= trigger.options.length) {
+        res.status(400).json({ error: 'INVALID_CONDITION', detail: 'The condition must point at an option of a single-choice question' });
+        return;
       }
     }
   }
@@ -238,6 +259,10 @@ router.put('/:researchId', async (req, res) => {
       if (!keptQuestionIds.has(eq.Id)) await sql`DELETE FROM "DemographicQuestion" WHERE "Id" = ${eq.Id}`;
     }
 
+    // Ids of every question and option, by position in the payload: conditions are written in a last pass, when all ids exist.
+    const questionIdAt = [];
+    const optionIdsAt = [];
+
     for (let i = 0; i < questions.length; i++) {
       const q = questions[i];
       let questionId;
@@ -255,6 +280,8 @@ router.put('/:researchId', async (req, res) => {
         `;
         questionId = rows[0].Id;
       }
+      questionIdAt[i] = questionId;
+      optionIdsAt[i] = [];
 
       if (q.type !== 'SINGLE_CHOICE') {
         // A TEXT question has no options; drop any left over from a previous SINGLE_CHOICE form
@@ -276,13 +303,22 @@ router.put('/:researchId', async (req, res) => {
             SET "SortOrder" = ${j}, "LabelSr" = ${o.labelSr.trim()}, "LabelEn" = ${o.labelEn.trim()}, "IsOtherSpecify" = ${!!o.isOtherSpecify}
             WHERE "Id" = ${Number(o.id)} AND "QuestionId" = ${questionId}
           `;
+          optionIdsAt[i][j] = Number(o.id);
         } else {
-          await sql`
+          const ins = await sql`
             INSERT INTO "DemographicQuestionOption" ("QuestionId","SortOrder","LabelSr","LabelEn","IsOtherSpecify")
-            VALUES (${questionId}, ${j}, ${o.labelSr.trim()}, ${o.labelEn.trim()}, ${!!o.isOtherSpecify})
+            VALUES (${questionId}, ${j}, ${o.labelSr.trim()}, ${o.labelEn.trim()}, ${!!o.isOtherSpecify}) RETURNING "Id"
           `;
+          optionIdsAt[i][j] = ins[0].Id;
         }
       }
+    }
+
+    // Conditions (authoritative: every question gets exactly what the payload says, a missing one clears it).
+    for (let i = 0; i < questions.length; i++) {
+      const c = questions[i].showIf;
+      const optionId = c ? optionIdsAt[c.questionIndex]?.[c.optionIndex] ?? null : null;
+      await sql`UPDATE "DemographicQuestion" SET "ShowIfOptionId" = ${optionId} WHERE "Id" = ${questionIdAt[i]} AND "ResearchId" = ${id}`;
     }
     res.json({ ok: true });
   } catch (err) {

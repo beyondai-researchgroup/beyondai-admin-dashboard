@@ -47,7 +47,7 @@ const MAX_EMAIL_LENGTH = 255;
 
 // Kept as a local literal union (rather than importing AdminApiService's `TaskType`) so this
 // service doesn't need a dependency on admin-api.service.ts just for a type.
-export type ImportTaskType = 'PR_REVIEW' | 'GOOGLE_FORMS' | 'GENERIC';
+export type ImportTaskType = 'PR_REVIEW' | 'GOOGLE_FORMS' | 'GENERIC' | 'SHEETS' | 'CODING';
 
 /**
  * Client-side Excel template generation + parsing for the participant import flow. Parsing

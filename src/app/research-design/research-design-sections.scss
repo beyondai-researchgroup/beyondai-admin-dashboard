@@ -106,3 +106,117 @@
 .pdf-pick { cursor: pointer; }
 .pdf-pick--busy { opacity: 0.6; cursor: progress; }
 .pdf-hint { margin: 0; }
+
+// ── ESI lecture additions (2026-11) ──────────────────────────────────────────────────────────────
+
+.sub-title { margin: 22px 0 6px; font-size: 14px; font-weight: 700; color: var(--color-text); }
+.label-field { max-width: 160px; }
+.legacy-field { margin-top: 14px; }
+.named-field { max-width: 460px; }
+
+.strategy-toggle, .guide-toggle { width: auto; margin-bottom: 14px; align-self: flex-start; }
+.strategy-table-wrap { margin-bottom: 16px; overflow-x: auto; }
+.strategy-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  th, td { padding: 9px 12px; text-align: left; border: 1px solid var(--color-border); vertical-align: top; }
+  th { color: var(--color-text-secondary); background: var(--color-bg); font-weight: 700; }
+  td { color: var(--color-text); }
+}
+.strategy-note { margin: 8px 0 0; }
+
+.guide-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-bottom: 18px;
+  padding: 16px;
+  background: var(--color-bg);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-input);
+}
+.guide-intro { margin: 0; }
+.guide-trail {
+  list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px;
+  li { display: flex; gap: 10px; align-items: baseline; font-size: 13px; }
+  &__q { color: var(--color-text-secondary); }
+  &__a { font-weight: 700; color: var(--color-accent); }
+}
+.guide-question__text { margin: 0 0 4px; font-size: 15px; font-weight: 700; color: var(--color-text); }
+.guide-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px; }
+.guide-btn { width: auto; }
+.guide-result {
+  padding: 14px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-accent);
+  border-radius: var(--radius-input);
+  &__title { margin: 0 0 6px; font-size: 15px; color: var(--color-text); }
+  &__text { margin: 0; font-size: 13.5px; line-height: 1.55; color: var(--color-text-secondary); }
+}
+
+.named-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 18px;
+  padding: 16px;
+  background: var(--color-bg);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-input);
+  &__head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  &__title { margin: 0; font-size: 15px; color: var(--color-text); }
+  &__layout { margin: 0; font-size: 13px; color: var(--color-text-secondary); }
+}
+.verdict-badge {
+  padding: 4px 12px;
+  border-radius: var(--radius-tag);
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--color-text-secondary);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border-strong);
+  &[data-verdict='UNACCEPTABLE'] { color: var(--color-error); border-color: var(--color-error-border); background: var(--color-error-bg); }
+  &[data-verdict='ACCEPTABLE'], &[data-verdict='BEST'] { color: var(--color-accent); border-color: var(--color-accent); background: rgba(var(--color-accent-rgb), 0.1); }
+}
+.matrix-wrap { overflow-x: auto; }
+.design-matrix {
+  border-collapse: collapse;
+  font-size: 13px;
+  th, td { padding: 8px 14px; border: 1px solid var(--color-border); text-align: left; min-width: 110px; }
+  thead th { background: var(--color-surface); color: var(--color-text-secondary); }
+  tbody th { background: var(--color-surface); color: var(--color-text-secondary); white-space: nowrap; }
+}
+.matrix-chip {
+  display: inline-block;
+  margin: 2px 4px 2px 0;
+  padding: 3px 10px;
+  border-radius: var(--radius-tag);
+  font-weight: 600;
+  background: rgba(var(--color-accent-rgb), 0.1);
+  border: 1px solid rgba(var(--color-accent-rgb), 0.45);
+  color: var(--color-text);
+}
+.named-facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 6px 16px;
+  margin: 0;
+  font-size: 13px;
+  dt { font-weight: 700; color: var(--color-text-secondary); }
+  dd { margin: 0; color: var(--color-text); line-height: 1.5; }
+}
+
+.redflags {
+  margin: 0 0 14px;
+  padding: 12px 14px;
+  background: var(--color-error-bg);
+  border: 1px solid var(--color-error-border);
+  border-radius: var(--radius-input);
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--color-text);
+  &__title { margin: 0 0 6px; font-weight: 700; }
+  ul { margin: 0 0 8px; padding-left: 18px; }
+  .field-hint { margin: 0; }
+}

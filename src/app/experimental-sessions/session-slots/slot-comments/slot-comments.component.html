@@ -1,0 +1,104 @@
+<section class="comments" [attr.aria-label]="'SESSION_SLOTS.COMMENTS_HEADING' | translate">
+  <h4 class="comments__heading">
+    {{ 'SESSION_SLOTS.COMMENTS_HEADING' | translate }}
+    @if (total()) { <span class="comments__count">{{ total() }}</span> }
+  </h4>
+
+  @if (!roots().length) {
+    <p class="comments__empty">{{ 'SESSION_SLOTS.COMMENTS_EMPTY' | translate }}</p>
+  }
+
+  @for (c of roots(); track c.id) {
+    <div class="thread">
+      <ng-container *ngTemplateOutlet="item; context: { $implicit: c, isReply: false }"></ng-container>
+      @if (repliesOf(c.id).length) {
+        <div class="replies">
+          @for (r of repliesOf(c.id); track r.id) {
+            <ng-container *ngTemplateOutlet="item; context: { $implicit: r, isReply: true }"></ng-container>
+          }
+        </div>
+      }
+      @if (replyFor() === c.id) {
+        <div class="composer composer--reply">
+          <textarea
+            class="text-input composer__text"
+            rows="2"
+            maxlength="2000"
+            [placeholder]="'SESSION_SLOTS.REPLY_PLACEHOLDER' | translate"
+            [ngModel]="replyDraft()"
+            (ngModelChange)="replyDraft.set($event)"
+            (keydown.control.enter)="sendReply(c)"
+          ></textarea>
+          <div class="composer__actions">
+            <button type="button" class="btn-primary btn-small" [disabled]="busy() || !replyDraft().trim()" (click)="sendReply(c)">{{ 'SESSION_SLOTS.REPLY_SEND' | translate }}</button>
+            <button type="button" class="btn-ghost btn-ghost--small" (click)="replyFor.set(null)">{{ 'SESSION_SLOTS.COMMENT_CANCEL' | translate }}</button>
+          </div>
+        </div>
+      }
+    </div>
+  }
+
+  <div class="composer">
+    <textarea
+      class="text-input composer__text"
+      rows="2"
+      maxlength="2000"
+      [placeholder]="'SESSION_SLOTS.COMMENT_PLACEHOLDER' | translate"
+      [ngModel]="draft()"
+      (ngModelChange)="draft.set($event)"
+      (keydown.control.enter)="post()"
+    ></textarea>
+    <div class="composer__actions">
+      <button type="button" class="btn-primary btn-small" [disabled]="busy() || !draft().trim()" (click)="post()">{{ 'SESSION_SLOTS.COMMENT_SEND' | translate }}</button>
+      <span class="composer__hint">{{ 'SESSION_SLOTS.COMMENT_HINT' | translate }}</span>
+    </div>
+  </div>
+
+  @if (error(); as e) { <p class="field-error">{{ e | translate }}</p> }
+</section>
+
+<ng-template #item let-c let-isReply="isReply">
+  <div class="comment" [class.comment--reply]="isReply">
+    <span class="avatar" aria-hidden="true">
+      @if (c.authorId !== null && avatars()[c.authorId]) {
+        <img [src]="avatars()[c.authorId]" alt="" />
+      } @else {
+        {{ initials(c) }}
+      }
+    </span>
+    <div class="comment__main">
+      <div class="comment__meta">
+        <strong>{{ c.authorName ?? ('SESSION_SLOTS.COMMENT_EARLIER' | translate) }}</strong>
+        <span class="comment__time">{{ c.createdAt | date: 'dd.MM.yyyy. HH:mm' }}</span>
+        @if (c.editedAt) { <span class="comment__time">{{ 'SESSION_SLOTS.COMMENT_EDITED' | translate }}</span> }
+      </div>
+      @if (editing() === c.id) {
+        <textarea
+          class="text-input composer__text"
+          rows="2"
+          maxlength="2000"
+          [ngModel]="editDraft()"
+          (ngModelChange)="editDraft.set($event)"
+          (keydown.control.enter)="saveEdit(c)"
+        ></textarea>
+        <div class="composer__actions">
+          <button type="button" class="btn-primary btn-small" [disabled]="busy() || !editDraft().trim()" (click)="saveEdit(c)">{{ 'SESSION_SLOTS.COMMENT_SAVE' | translate }}</button>
+          <button type="button" class="btn-ghost btn-ghost--small" (click)="editing.set(null)">{{ 'SESSION_SLOTS.COMMENT_CANCEL' | translate }}</button>
+        </div>
+      } @else {
+        <p class="comment__body">{{ c.body }}</p>
+        <div class="comment__actions">
+          @if (!isReply) {
+            <button type="button" class="link-btn" (click)="openReply(c)">{{ 'SESSION_SLOTS.COMMENT_REPLY' | translate }}</button>
+          }
+          @if (c.canEdit) {
+            <button type="button" class="link-btn" (click)="startEdit(c)">{{ 'SESSION_SLOTS.COMMENT_EDIT' | translate }}</button>
+          }
+          @if (c.canDelete) {
+            <button type="button" class="link-btn link-btn--danger" (click)="remove(c)">{{ 'SESSION_SLOTS.COMMENT_DELETE' | translate }}</button>
+          }
+        </div>
+      }
+    </div>
+  </div>
+</ng-template>

@@ -199,7 +199,7 @@ export interface InviteResolveResult {
   lastName: string;
 }
 
-export type TaskType = 'PR_REVIEW' | 'GOOGLE_FORMS' | 'GENERIC';
+export type TaskType = 'PR_REVIEW' | 'GOOGLE_FORMS' | 'GENERIC' | 'SHEETS' | 'CODING';
 
 export interface TaskConfig {
   taskType: TaskType;
@@ -251,6 +251,10 @@ export interface TaskFileMeta {
 export const GENERIC_TASK_FILE_TYPES = ['PDF', 'WORD', 'EXCEL', 'POWERPOINT', 'ZIP', 'IMAGE', 'TEXT'] as const;
 export type GenericTaskFileType = (typeof GENERIC_TASK_FILE_TYPES)[number];
 
+/** What the participant hands in for a generic task: a file (with the format selection), a text answer, a link, or nothing (read and confirm). */
+export const GENERIC_TASK_SUBMISSION_TYPES = ['FILE', 'TEXT', 'LINK', 'NONE'] as const;
+export type GenericTaskSubmissionType = (typeof GENERIC_TASK_SUBMISSION_TYPES)[number];
+
 export interface GenericTaskMeta {
   id: number;
   title: string;
@@ -261,6 +265,7 @@ export interface GenericTaskMeta {
   timerMinutes: number;
   allowedFileTypes: GenericTaskFileType[];
   allowMultipleFiles: boolean;
+  submissionType: GenericTaskSubmissionType;
 }
 
 export interface GenericTaskDetail {
@@ -273,6 +278,7 @@ export interface GenericTaskDetail {
   timerMinutes: number;
   allowedFileTypes: GenericTaskFileType[];
   allowMultipleFiles: boolean;
+  submissionType: GenericTaskSubmissionType;
 }
 
 export interface GenericTaskAssignableParticipant {
@@ -293,6 +299,9 @@ export interface GenericTaskSubmission {
   submissionId: number;
   participantId: string;
   taskTitle: string;
+  submissionType: GenericTaskSubmissionType;
+  textAnswer: string | null;
+  linkUrl: string | null;
   isTimedOut: boolean;
   submittedAt: string;
   files: GenericTaskSubmissionFile[];
@@ -325,6 +334,13 @@ export interface DemographicQuestion {
   promptSr: string;
   promptEn: string;
   options: DemographicQuestionOption[];
+  /** Read from the server: the question is shown only when this option of an earlier question is picked (null = always shown). */
+  showIf?: { questionId: number; optionId: number } | null;
+}
+
+/** What is sent when saving: the condition is given by position, because new questions and options have no ids yet. */
+export interface DemographicQuestionInput extends Omit<DemographicQuestion, 'showIf'> {
+  showIf?: { questionIndex: number; optionIndex: number } | null;
 }
 
 export interface DemographicResponseRow {
@@ -335,6 +351,71 @@ export interface DemographicResponseRow {
 }
 
 /** Results of the researcher-authored questionnaires of a PROTOCOL research. */
+export interface CodeTemplate {
+  id: number;
+  label: string;
+  language: string;
+  title: string;
+  instructionsSr: string;
+  instructionsEn: string;
+  starterCode: string;
+  timeLimitSec: number;
+  timerMinutes: number | null;
+  minSubmitMinutes: number | null;
+  allowPaste: boolean;
+  groupId: number | null;
+  taskId: number | null;
+  updatedAt: string;
+  entryCount: number;
+  /** Somebody has started: the group and task no longer change. */
+  locked: boolean;
+}
+export interface CodeTemplateSummary extends CodeTemplate {
+  groupName: string | null;
+  taskName: string | null;
+  submittedCount: number;
+}
+export interface CodeParticipantRow {
+  participantId: string;
+  hasEmail: boolean;
+  language: string | null;
+  groupName: string | null;
+  taskName: string | null;
+  templateId: number | null;
+  templateLabel: string | null;
+  noTemplate: boolean;
+  link: { url: string; expiresAt: string; expired: boolean } | null;
+  startedAt: string | null;
+  timeUp: boolean;
+  entry: {
+    status: 'DRAFT' | 'SUBMITTED'; updatedAt: string; submittedAt: string | null; timedOut: boolean; durationMin: number | null;
+    runs: number; compileErrors: number;
+  } | null;
+}
+export interface CodeOverview {
+  usesCode: boolean;
+  appUrl: string;
+  canWrite: boolean;
+  groups: { id: number; name: string }[];
+  tasks: { id: number; name: string }[];
+  templates: CodeTemplateSummary[];
+  participants: CodeParticipantRow[];
+}
+export interface CodeEntryView {
+  status: 'DRAFT' | 'SUBMITTED';
+  code: string;
+  startedAt: string | null;
+  updatedAt: string;
+  submittedAt: string | null;
+  timedOut: boolean;
+  templateId: number;
+  templateLabel: string;
+  stats: Record<string, number | null | undefined>;
+  aiReview: string | null;
+  timeLimitSec: number;
+  events: { at: string; type: string; data: Record<string, unknown> | null }[];
+  snapshots: { at: string; code: string }[];
+}
 export interface SheetsParticipantRow {
   participantId: string;
   hasEmail: boolean;
@@ -371,6 +452,8 @@ export interface SheetsTemplateSummary {
 }
 export interface SheetsOverview {
   usesSheets: boolean;
+  /** Programming tasks (code-andrejkatin, 2026-11) — default false. */
+  usesCode?: boolean;
   appUrl: string;
   canWrite: boolean;
   workbook: { title: string; version: number; sheetCount: number; updatedAt: string; hasRules?: boolean } | null;
@@ -403,7 +486,39 @@ export interface SheetsEntryView {
     rows: { row: number; cells: Record<string, string | number> }[];
   }[];
 }
-export interface QuestionnaireResultsListItem { id: number; titleSr: string; titleEn: string; responseCount: number }
+export interface QuestionnaireResultsListItem { id: number; titleSr: string; titleEn: string; kind?: QuestionnaireKind; responseCount: number }
+
+/** The fixed post-session questionnaire in the Results of questionnaires: which PR was reviewed and in which mode, with filters for both. */
+export interface PostSessionResultRow {
+  participantId: string;
+  participantCode: string | null;
+  groupName: string | null;
+  sessionId: number;
+  language: string | null;
+  mode: 'INTRO' | 'REPORT' | 'HYBRID' | 'AI';
+  modeLabelSr: string;
+  modeLabelEn: string;
+  prConfigId: number | null;
+  prNumber: number | null;
+  prLabel: string | null;
+  version: 1 | 2;
+  answers: Record<string, unknown>;
+  submittedAt: string;
+}
+export interface PostSessionResults {
+  total: number;
+  filteredTotal: number;
+  prs: { id: number; label: string; prNumber: number | null; count: number }[];
+  modes: { code: PostSessionResultRow['mode']; labelSr: string; labelEn: string; count: number }[];
+  /** One block per questionnaire version present in the filtered rows (2 = review sessions of a protocol research, 1 = Intro / classic). */
+  summary: {
+    version: 1 | 2;
+    n: number;
+    questions: { key: string; n: number; mean: number | null; sd: number | null; min: number | null; max: number | null }[];
+    mostImportant: { code: string; label: string; count: number }[];
+  }[];
+  responses: PostSessionResultRow[];
+}
 export interface QuestionnaireResultsStep { stepId: number; titleSr: string; titleEn: string }
 export interface QuestionnaireResultsItem {
   itemKey: string;
@@ -416,7 +531,7 @@ export interface QuestionnaireResultsItem {
   reverseScored: boolean;
 }
 export interface QuestionnaireResultsRaw {
-  questionnaire: { id: number; titleSr: string; titleEn: string };
+  questionnaire: { id: number; titleSr: string; titleEn: string; kind?: QuestionnaireKind };
   steps: QuestionnaireResultsStep[];
   subscales: string[];
   items: QuestionnaireResultsItem[];
@@ -439,6 +554,8 @@ export interface QuestionnaireAggregateItem {
   promptEn: string;
   n: number;
   textAnswers?: string[];
+  /** Interview only: every answer next to who gave it. */
+  byParticipant?: { participantId: string; groupName: string | null; stepId: number; text: string }[];
   mean?: number | null;
   sd?: number | null;
   min?: number | null;
@@ -454,7 +571,7 @@ export interface QuestionnaireAggregateItem {
   otherTexts?: string[];
 }
 export interface QuestionnaireResultsAggregate {
-  questionnaire: { id: number; titleSr: string; titleEn: string };
+  questionnaire: { id: number; titleSr: string; titleEn: string; kind?: QuestionnaireKind };
   steps: QuestionnaireResultsStep[];
   totalResponses: number;
   subscales: { name: string; itemCount: number; n: number; mean: number | null; sd: number | null }[];
@@ -513,6 +630,9 @@ export interface EegMeta {
   rowCount?: number;
   columns?: string[];
   uploadedAt?: string;
+  /** AUTO = uploaded by the recorder on the lab laptop (with the SHA-256 of its local file), MANUAL = uploaded from this page. */
+  source?: 'AUTO' | 'MANUAL';
+  sha256?: string | null;
 }
 
 export interface EegPreview {
@@ -558,7 +678,106 @@ export type EegInterpretation =
       series: EegIndexSeries;
       segments: EegSegment[];
       avgSignalQuality: number | null;
+      /** Emotiv's EEG Quality (eq_overall, 0-100), present in recordings made by the recorder since 2026-12-04; false / null for older ones. */
+      hasEegQuality?: boolean;
+      avgEegQuality?: number | null;
+      /** Laboratory design (a recording of a study session): baseline phases and the task with the primary measure. */
+      protocol?: EegProtocolAnalysis | null;
     };
+
+/** One window of a session recording: how much of it is usable and the study's primary measure (frontal theta / Pz alpha) in it. */
+export interface EegWindow {
+  samples: number;
+  usableSamples: number;
+  usableShare: number | null;
+  /** EEG_QUALITY: usable = EEG Quality >= minEegQuality; CONTACT_QUALITY (older recordings): contact quality >= minSignalQuality. */
+  usableCriterion?: 'EEG_QUALITY' | 'CONTACT_QUALITY';
+  /** The share a contact-quality rule alone would have kept, for comparison. */
+  contactUsableShare?: number | null;
+  avgSignalQuality: number | null;
+  avgEegQuality?: number | null;
+  primaryLoad: number | null;
+  frontalTheta: number | null;
+  parietalAlpha: number | null;
+  durationSeconds: number;
+  complete: boolean;
+  startedAt: string;
+}
+
+/** Means over the USABLE rows of a stretch, with how many rows there were. Percent values are 0-100. */
+export interface TlxConditionsResult {
+  /** True when anybody has a weighted score; without it the weighted column and card are not shown. */
+  hasWeighted: boolean;
+  dimensions: string[];
+  conditions: {
+    code: 'REPORT' | 'HYBRID' | 'AI' | 'INTRO';
+    labelSr: string;
+    labelEn: string;
+    n: number;
+    timedOut: number;
+    stats: Record<string, { n: number; mean: number | null; sd: number | null }>;
+  }[];
+}
+
+export interface EegStretchStats {
+  samples: number;
+  usableSamples: number;
+  usableShare: number | null;
+  avgEegQuality: number | null;
+  /** Cognitive load index: mean of theta / alpha over AF3 and AF4. */
+  cli: number | null;
+  /** Engagement index: mean over the five channels of (betaL + betaH) / (theta + alpha). */
+  ei: number | null;
+}
+
+export interface EegBandPoints {
+  /** Seconds from the start of the stretch. */
+  t: number[];
+  theta: (number | null)[];
+  alpha: (number | null)[];
+  betaL: (number | null)[];
+  betaH: (number | null)[];
+  gamma: (number | null)[];
+}
+
+export type EegActivityKey = 'AI_CHAT' | 'DOCS' | 'CODE' | 'DESCRIPTION' | 'DECISION';
+
+export type EegSessionAnalysis =
+  | { recognized: false }
+  | {
+      recognized: true;
+      hasEegQuality: boolean;
+      criterion: 'EEG_QUALITY' | 'CONTACT_QUALITY';
+      minEegQuality: number;
+      minSignalQuality: number;
+      trimSeconds: number;
+      baseline: {
+        complete: boolean;
+        phases: (EegStretchStats & { phase: string; complete: boolean; durationSec: number; series: EegBandPoints })[];
+      };
+      session: {
+        startMarker: string;
+        startedAt: string;
+        complete: boolean;
+        durationSec: number;
+        overall: EegStretchStats;
+        series: EegBandPoints & { cli: (number | null)[]; ei: (number | null)[] };
+        activityLog: { available: boolean };
+        /** The stretches of each activity (they may overlap) and the means over them. */
+        segments: (EegStretchStats & { key: EegActivityKey; intervals: { fromSec: number; toSec: number }[]; totalSec: number })[];
+      } | null;
+    };
+
+export interface EegProtocolAnalysis {
+  phases: (EegWindow & { phase: string })[];
+  task: (EegWindow & { startMarker: string }) | null;
+  /** Task primary measure divided by each baseline phase's, so the analysis can choose its reference. */
+  ratioToBaseline: Record<string, number | null>;
+  baselineComplete: boolean;
+  minSignalQuality: number;
+  minEegQuality?: number;
+  trimSeconds: number;
+}
 
 export interface ParticipantSessionRow {
   sessionId: number;
@@ -727,8 +946,12 @@ export interface StudyConfig {
   usesDemographics: boolean;
   /** Excel-like tables (sheets-andrejkatin, 2026-10) — default false. */
   usesSheets: boolean;
+  /** Programming tasks (code-andrejkatin, 2026-11) — default false. */
+  usesCode?: boolean;
   /** false hides the BeyondAI logo / name from participants of this research (apps and participant emails). */
   showBeyondAiBranding: boolean;
+  /** PROTOCOL research: only the consent mail and one message with the link to the participant's own page of steps. */
+  useProgressPortal?: boolean;
   /** 2026-09-08 follow-up — whether Participants/Import/Experimental-Sessions are shown at all
    *  for this research. Always true (and un-editable) for TaskType='PR_REVIEW', which structurally
    *  requires participants; optional for every other task type. */
@@ -744,6 +967,8 @@ export interface StudyConfig {
    *  server-side regardless of what's sent). */
   timerCodeReviewEnabled: boolean;
   timerCodeReviewMinutes: number | null;
+  /** At zero the Code Review timer does not stop the participant: it turns red and counts into the minus (nothing is submitted). */
+  timerCodeReviewContinues?: boolean;
   timerRei40Enabled: boolean;
   timerRei40Minutes: number | null;
   timerBigFiveEnabled: boolean;
@@ -770,15 +995,20 @@ export interface ExperimentalSessionSummary {
   groupId?: number | null;
   /** Participants of the session: who worked a task that day, attendees of its termini and assigned sessions. */
   memberCount?: number;
+  /** Slots of the day that participants book themselves (managed on the Booking page), how many places are taken, and how many exist. */
+  bookingSlotCount?: number;
+  bookingBookedCount?: number;
+  bookingPlaces?: number;
 }
 
 /** A participant who worked a task on the session's day (read from the task itself). */
 export interface ExperimentalSessionWorkRow {
+  guid?: string;
   participantId: string;
   code: string | null;
   groupName: string | null;
   taskName: string | null;
-  kind: 'SHEETS' | 'GENERIC_TASK';
+  kind: 'SHEETS' | 'GENERIC_TASK' | 'CODING';
   startedAt: string;
   submittedAt: string | null;
   status: 'WORKING' | 'SUBMITTED' | 'TIMED_OUT';
@@ -845,15 +1075,108 @@ export interface ExperimentalSessionDetail {
   participantSessions: ExperimentalSessionParticipantRow[];
 }
 
+/** Numbers for the Overview of a PROTOCOL research (GET /api/admin/overview-stats/:id). */
+export interface OverviewWorkSummary {
+  total: number;
+  notOpened: number;
+  working: number;
+  submitted: number;
+  timedOut: number;
+  avgDurationMin: number | null;
+  medianDurationMin: number | null;
+  minDurationMin: number | null;
+  maxDurationMin: number | null;
+}
+
+export interface OverviewWorkGroup extends OverviewWorkSummary {
+  id: number | null;
+  name: string | null;
+}
+
+/** Programming tasks on the Overview: what was done in the editor. */
+export interface OverviewCodingSummary {
+  entries: number;
+  avgRuns: number | null;
+  avgCompileErrors: number | null;
+  avgPastes: number | null;
+  avgFirstOkSec: number | null;
+}
+export interface OverviewCoding extends OverviewCodingSummary {
+  submitted: number;
+  byGroup: (OverviewCodingSummary & { id: number | null; name: string | null })[];
+  byTask: (OverviewCodingSummary & { id: number | null; name: string | null })[];
+}
+
+export interface OverviewStats {
+  participants: {
+    total: number;
+    started: number;
+    finished: number;
+    byGroup: { id: number | null; name: string | null; count: number }[];
+    byTask: { id: number | null; name: string | null; count: number }[];
+  };
+  funnel: { stepId: number; stepType: string; titleSr: string; titleEn: string; sent: number; completed: number; skipped: number }[];
+  work: (OverviewWorkSummary & {
+    timerMinutes: number | null;
+    byGroup: OverviewWorkGroup[];
+    byTask: OverviewWorkGroup[];
+    sheets: {
+      entries: number;
+      withRows: number;
+      avgRows: number | null;
+      medianRows: number | null;
+      maxRows: number | null;
+      byTemplate: { label: string; participants: number; avgRows: number | null }[];
+    } | null;
+    coding: OverviewCoding | null;
+  }) | null;
+  questionnaires: { id: number; titleSr: string; titleEn: string; totalResponses: number; subscales: { name: string; n: number; mean: number | null; sd: number | null }[] }[];
+  demographics: { completed: number } | null;
+  generatedAt: string;
+}
+
 export type SessionSlotKind = 'ONLINE' | 'IN_PERSON';
 export type SessionSlotAudience = 'PARTICIPANT' | 'GROUP' | 'ALL';
+
+/** What a participant did on the task on the day of the session (null = has not opened it). */
+export interface SessionSlotWork {
+  kind: 'SHEETS' | 'GENERIC_TASK' | 'CODING';
+  status: 'WORKING' | 'SUBMITTED' | 'TIMED_OUT';
+  startedAt: string;
+  submittedAt: string | null;
+  durationMin: number | null;
+}
 
 export interface SessionSlotAttendee {
   guid: string;
   participantId: string;
+  code: string | null;
   hasEmail: boolean;
   groupId: number | null;
   groupName: string | null;
+  work: SessionSlotWork | null;
+}
+
+export interface SessionSlotWorkSummary {
+  total: number;
+  notOpened: number;
+  working: number;
+  submitted: number;
+  timedOut: number;
+  avgDurationMin: number | null;
+}
+
+export interface SessionSlotComment {
+  id: number;
+  parentId: number | null;
+  body: string;
+  createdAt: string;
+  editedAt: string | null;
+  authorId: number | null;
+  authorName: string | null;
+  authorHasAvatar: boolean;
+  canEdit: boolean;
+  canDelete: boolean;
 }
 
 export interface SessionSlot {
@@ -868,13 +1191,25 @@ export interface SessionSlot {
   groupId: number | null;
   groupName: string | null;
   protocolStepId: number | null;
+  /** Set when the slot is the mirror of a slot participants book themselves: it is managed on the Booking page. */
+  bookingSlotId: number | null;
+  /** The title of the booking slot this one mirrors. */
+  bookingTitle: string | null;
   stepTitleSr: string | null;
   stepTitleEn: string | null;
-  notes: string | null;
   tags: string[];
   googleCalendarEventId: string | null;
   googleCalendarEventUrl: string | null;
   attendees: SessionSlotAttendee[];
+  workSummary: SessionSlotWorkSummary;
+  comments: SessionSlotComment[];
+}
+
+export interface SessionSlotList {
+  slots: SessionSlot[];
+  calendarConnected: boolean;
+  canWrite: boolean;
+  currentResearcherId: number;
 }
 
 export interface SessionSlotInput {
@@ -970,7 +1305,7 @@ export interface ParticipantSurveyAnswer {
   value: string;
 }
 
-export type NotificationType = 'PARTICIPANT_IMPORT' | 'EXPERIMENTAL_SESSION_CREATED' | 'SESSION_REMINDER';
+export type NotificationType = 'PARTICIPANT_IMPORT' | 'EXPERIMENTAL_SESSION_CREATED' | 'SESSION_REMINDER' | 'SLOT_COMMENT_REPLY';
 
 export interface NotificationItem {
   id: number;
@@ -1278,6 +1613,43 @@ export class AdminApiService {
    *  Content-Disposition header (the backend always sets one) with a generic fallback. Throws
    *  NO_SUCCESSFUL_RUN (surfaced via the thrown Error's message) when instrumentCode is
    *  R_ANALYSIS and no run has ever succeeded — callers should catch and show a friendly message. */
+  /** Downloads the analysis dataset (one row per participant and review session) of a laboratory-design research. */
+  async downloadAnalysisDataset(researchId: number): Promise<void> {
+    const token = this.auth.token();
+    const res = await fetch(`/api/admin/analysis-export/${researchId}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+    if (!res.ok) throw new Error(`Export failed: ${res.status}`);
+    const filename = res.headers.get('Content-Disposition')?.match(/filename="([^"]+)"/)?.[1] ?? 'analysis-dataset.csv';
+    const url = URL.createObjectURL(await res.blob());
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  }
+
+  /** Times of the review queue of a research (one row per participant and PR, plus a summary). */
+  getReviewQueue(researchId: number): Promise<ReviewQueueResult> {
+    return this.req(this.http.get<ReviewQueueResult>(`/api/admin/review-queue/${researchId}`));
+  }
+
+  /** The same rows as a CSV file download. */
+  async exportReviewQueueCsv(researchId: number): Promise<void> {
+    const token = this.auth.token();
+    const res = await fetch(`/api/admin/review-queue/${researchId}/export`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+    if (!res.ok) throw new Error(`Export failed: ${res.status}`);
+    const filename = res.headers.get('Content-Disposition')?.match(/filename="([^"]+)"/)?.[1] ?? 'review-times.csv';
+    const url = URL.createObjectURL(await res.blob());
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  }
+
   async exportResultsFile(
     researchId: number,
     instrumentCode: 'NASA_TLX' | 'REI40' | 'BIGFIVE' | 'R_ANALYSIS',
@@ -1374,6 +1746,7 @@ export class AdminApiService {
       timerMinutes: number;
       allowedFileTypes: GenericTaskFileType[];
       allowMultipleFiles: boolean;
+      submissionType: GenericTaskSubmissionType;
       removePdf?: boolean;
     },
     pdfFile: File | null
@@ -1384,6 +1757,7 @@ export class AdminApiService {
     formData.append('timerMinutes', String(fields.timerMinutes));
     formData.append('allowedFileTypes', JSON.stringify(fields.allowedFileTypes));
     formData.append('allowMultipleFiles', String(fields.allowMultipleFiles));
+    formData.append('submissionType', fields.submissionType);
     if (fields.removePdf) formData.append('removePdf', 'true');
     if (pdfFile) formData.append('pdf', pdfFile, pdfFile.name);
     try {
@@ -1400,7 +1774,7 @@ export class AdminApiService {
 
   createGenericTask(
     researchId: number,
-    fields: { title: string; instructionsText: string; timerMinutes: number; allowedFileTypes: GenericTaskFileType[]; allowMultipleFiles: boolean },
+    fields: { title: string; instructionsText: string; timerMinutes: number; allowedFileTypes: GenericTaskFileType[]; allowMultipleFiles: boolean; submissionType: GenericTaskSubmissionType },
     pdfFile: File | null
   ): Promise<{ ok: true; task: GenericTaskMeta } | { ok: false; error: string }> {
     return this.saveGenericTask(`/api/admin/generic-tasks/${researchId}`, 'POST', fields, pdfFile);
@@ -1409,7 +1783,7 @@ export class AdminApiService {
   updateGenericTask(
     researchId: number,
     taskId: number,
-    fields: { title: string; instructionsText: string; timerMinutes: number; allowedFileTypes: GenericTaskFileType[]; allowMultipleFiles: boolean; removePdf?: boolean },
+    fields: { title: string; instructionsText: string; timerMinutes: number; allowedFileTypes: GenericTaskFileType[]; allowMultipleFiles: boolean; submissionType: GenericTaskSubmissionType; removePdf?: boolean },
     pdfFile: File | null
   ): Promise<{ ok: true; task: GenericTaskMeta } | { ok: false; error: string }> {
     return this.saveGenericTask(`/api/admin/generic-tasks/${researchId}/${taskId}`, 'PUT', fields, pdfFile);
@@ -1569,8 +1943,93 @@ export class AdminApiService {
     return this.req(this.http.get<{ questions: DemographicQuestion[] }>(`/api/admin/demographic-questions/${researchId}`));
   }
 
-  updateDemographicQuestions(researchId: number, questions: DemographicQuestion[]): Promise<{ ok: true }> {
+  updateDemographicQuestions(researchId: number, questions: DemographicQuestionInput[]): Promise<{ ok: true }> {
     return this.req(this.http.put<{ ok: true }>(`/api/admin/demographic-questions/${researchId}`, { questions }));
+  }
+
+  getCodeOverview(researchId: number): Promise<CodeOverview> {
+    return this.req(this.http.get<CodeOverview>(`/api/admin/code/${researchId}`));
+  }
+
+  getCodeTemplate(researchId: number, templateId: number): Promise<CodeTemplate> {
+    return this.req(this.http.get<CodeTemplate>(`/api/admin/code/${researchId}/templates/${templateId}`));
+  }
+
+  /** Every write below resolves with the template, or with the server's error code (SLOT_TAKEN, TEMPLATE_LOCKED ...). */
+  async createCodeTemplate(researchId: number, body: { label: string; groupId: number | null; taskId: number | null }): Promise<{ ok: true; template: CodeTemplate } | { ok: false; error: string }> {
+    try {
+      return { ok: true, template: await this.req(this.http.post<CodeTemplate>(`/api/admin/code/${researchId}/templates`, body)) };
+    } catch (err: any) {
+      return { ok: false, error: err?.error?.error ?? 'SERVER_ERROR' };
+    }
+  }
+
+  async updateCodeTemplate(researchId: number, templateId: number, body: Omit<CodeTemplate, 'id' | 'language' | 'updatedAt' | 'entryCount' | 'locked'>): Promise<{ ok: true; template: CodeTemplate } | { ok: false; error: string }> {
+    try {
+      return { ok: true, template: await this.req(this.http.put<CodeTemplate>(`/api/admin/code/${researchId}/templates/${templateId}`, body)) };
+    } catch (err: any) {
+      return { ok: false, error: err?.error?.error ?? 'SERVER_ERROR' };
+    }
+  }
+
+  async duplicateCodeTemplate(researchId: number, templateId: number, body: { label: string; groupId: number | null; taskId: number | null }): Promise<{ ok: true; template: CodeTemplate } | { ok: false; error: string }> {
+    try {
+      return { ok: true, template: await this.req(this.http.post<CodeTemplate>(`/api/admin/code/${researchId}/templates/${templateId}/duplicate`, body)) };
+    } catch (err: any) {
+      return { ok: false, error: err?.error?.error ?? 'SERVER_ERROR' };
+    }
+  }
+
+  async deleteCodeTemplate(researchId: number, templateId: number): Promise<{ ok: true } | { ok: false; error: string }> {
+    try {
+      await this.req(this.http.delete<{ ok: true }>(`/api/admin/code/${researchId}/templates/${templateId}`));
+      return { ok: true };
+    } catch (err: any) {
+      return { ok: false, error: err?.error?.error ?? 'SERVER_ERROR' };
+    }
+  }
+
+  /** Mint a personal link for one participant; with `send` it is also emailed. */
+  async codeLink(researchId: number, participantId: string, send: boolean): Promise<{ ok: boolean; url?: string; error?: string }> {
+    const token = this.auth.token();
+    const res = await fetch(`/api/admin/code/${researchId}/participants/${encodeURIComponent(participantId)}/link`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      body: JSON.stringify({ send }),
+    });
+    const body = await res.json().catch(() => ({}));
+    return { ok: res.ok && body.ok !== false, url: body.url, error: res.ok ? undefined : body.error };
+  }
+
+  codeSendAll(researchId: number): Promise<{ ok: true; sent: number; skippedNoEmail: number; skippedSubmitted: number; skippedNoTemplate: number; failed: string[] }> {
+    return this.req(this.http.post<{ ok: true; sent: number; skippedNoEmail: number; skippedSubmitted: number; skippedNoTemplate: number; failed: string[] }>(`/api/admin/code/${researchId}/links`, {}));
+  }
+
+  /** Authenticated fetch+blob download of the metrics CSV, or of the ZIP with the submitted sources. */
+  async exportCode(researchId: number, kind: 'csv' | 'zip', groupId: string = 'all'): Promise<{ ok: true } | { ok: false; error: string }> {
+    const token = this.auth.token();
+    const url = kind === 'csv' ? `/api/admin/code/${researchId}/export` : `/api/admin/code/${researchId}/export-zip?groupId=${encodeURIComponent(groupId)}`;
+    const res = await fetch(url, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      return { ok: false, error: body?.error ?? 'SERVER_ERROR' };
+    }
+    const cd = res.headers.get('Content-Disposition') ?? '';
+    const name = /filename="([^"]+)"/.exec(cd)?.[1] ?? (kind === 'csv' ? 'programerski-zadaci.csv' : 'programerski-zadaci.zip');
+    const blob = await res.blob();
+    const href = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = href;
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(href);
+    return { ok: true };
+  }
+
+  getCodeEntry(researchId: number, participantId: string): Promise<CodeEntryView> {
+    return this.req(this.http.get<CodeEntryView>(`/api/admin/code/${researchId}/participants/${encodeURIComponent(participantId)}/entry`));
   }
 
   getSheetsOverview(researchId: number): Promise<SheetsOverview> {
@@ -1647,8 +2106,8 @@ export class AdminApiService {
     URL.revokeObjectURL(url);
   }
 
-  getQuestionnaireResultsList(researchId: number): Promise<{ questionnaires: QuestionnaireResultsListItem[] }> {
-    return this.req(this.http.get<{ questionnaires: QuestionnaireResultsListItem[] }>(`/api/admin/questionnaire-results/${researchId}`));
+  getQuestionnaireResultsList(researchId: number): Promise<{ questionnaires: QuestionnaireResultsListItem[]; postSession?: { responseCount: number } | null }> {
+    return this.req(this.http.get<{ questionnaires: QuestionnaireResultsListItem[]; postSession?: { responseCount: number } | null }>(`/api/admin/questionnaire-results/${researchId}`));
   }
 
   getQuestionnaireResults(researchId: number, questionnaireId: number, stepId: number | null): Promise<QuestionnaireResultsRaw> {
@@ -1674,6 +2133,34 @@ export class AdminApiService {
     const a = document.createElement('a');
     a.href = url;
     a.download = `questionnaire-${questionnaireId}-results.csv`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  }
+
+  getPostSessionResults(researchId: number, prConfigId: number | null, mode: string | null): Promise<PostSessionResults> {
+    return this.req(this.http.get<PostSessionResults>(`/api/admin/post-session-results/${researchId}${this.postSessionQuery(prConfigId, mode)}`));
+  }
+
+  private postSessionQuery(prConfigId: number | null, mode: string | null): string {
+    const q = new URLSearchParams();
+    if (prConfigId != null) q.set('prConfigId', String(prConfigId));
+    if (mode) q.set('mode', mode);
+    const s = q.toString();
+    return s ? `?${s}` : '';
+  }
+
+  async exportPostSessionResults(researchId: number, prConfigId: number | null, mode: string | null): Promise<void> {
+    const token = this.auth.token();
+    const res = await fetch(`/api/admin/post-session-results/${researchId}/export${this.postSessionQuery(prConfigId, mode)}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) throw new Error(`Export failed: ${res.status}`);
+    const url = URL.createObjectURL(await res.blob());
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'post-session-results.csv';
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -1778,6 +2265,14 @@ export class AdminApiService {
     return this.req(this.http.post<ImportResult>('/api/admin/participants/import', body));
   }
 
+  /** NASA-TLX per study condition (Report, AI mode ...): mean, SD and n of the six scales and the Raw TLX. */
+  getTlxConditions(researchId: number | null): Promise<TlxConditionsResult> {
+    const params = new URLSearchParams();
+    if (researchId != null) params.set('researchId', String(researchId));
+    params.set('mode', 'conditions');
+    return this.req(this.http.get<TlxConditionsResult>(`/api/admin/results/tlx?${params}`));
+  }
+
   getResults(
     instrument: Instrument,
     researchId: number | null,
@@ -1793,35 +2288,54 @@ export class AdminApiService {
     );
   }
 
-  getEegMeta(participantId: string): Promise<EegMeta> {
-    return this.req(this.http.get<EegMeta>(`/api/admin/eeg/${encodeURIComponent(participantId)}`));
+  // sessionId: the study session a laboratory-design recording belongs to (2 AI, 3 Report, 4 Hybrid); omitted = the older single recording.
+  private eegQuery(sessionId?: number | null, extra = ''): string {
+    const parts = [sessionId ? `sessionId=${sessionId}` : '', extra].filter(Boolean);
+    return parts.length ? `?${parts.join('&')}` : '';
   }
 
-  getEegPreview(participantId: string, limit = 200): Promise<EegPreview> {
+  getEegMeta(participantId: string, sessionId?: number | null): Promise<EegMeta> {
+    return this.req(this.http.get<EegMeta>(`/api/admin/eeg/${encodeURIComponent(participantId)}${this.eegQuery(sessionId)}`));
+  }
+
+  /** Which study sessions the participant has an EEG recording for. */
+  getEegRecordings(participantId: string): Promise<{ recordings: { sessionId: number; originalFilename: string; rowCount: number; uploadedAt: string }[] }> {
+    return this.req(this.http.get<{ recordings: { sessionId: number; originalFilename: string; rowCount: number; uploadedAt: string }[] }>(
+      `/api/admin/eeg/${encodeURIComponent(participantId)}/recordings`));
+  }
+
+  getEegPreview(participantId: string, limit = 200, sessionId?: number | null): Promise<EegPreview> {
     return this.req(
-      this.http.get<EegPreview>(`/api/admin/eeg/${encodeURIComponent(participantId)}/preview?limit=${limit}`)
+      this.http.get<EegPreview>(`/api/admin/eeg/${encodeURIComponent(participantId)}/preview${this.eegQuery(sessionId, `limit=${limit}`)}`)
     );
   }
 
-  getEegInterpretation(participantId: string): Promise<EegInterpretation> {
+  /** The EEG of one study session in two parts: the baseline activities and the session, cut by the activity log. */
+  getEegSessionAnalysis(participantId: string, sessionId: number): Promise<EegSessionAnalysis> {
     return this.req(
-      this.http.get<EegInterpretation>(`/api/admin/eeg/${encodeURIComponent(participantId)}/interpretation`)
+      this.http.get<EegSessionAnalysis>(`/api/admin/eeg/${encodeURIComponent(participantId)}/session-analysis${this.eegQuery(sessionId)}`)
     );
   }
 
-  uploadEeg(participantId: string, file: File): Promise<{ ok: true; rowCount: number; columns: string[] }> {
+  getEegInterpretation(participantId: string, sessionId?: number | null): Promise<EegInterpretation> {
+    return this.req(
+      this.http.get<EegInterpretation>(`/api/admin/eeg/${encodeURIComponent(participantId)}/interpretation${this.eegQuery(sessionId)}`)
+    );
+  }
+
+  uploadEeg(participantId: string, file: File, sessionId?: number | null): Promise<{ ok: true; rowCount: number; columns: string[] }> {
     const formData = new FormData();
     formData.append('file', file, file.name);
     return this.req(
       this.http.post<{ ok: true; rowCount: number; columns: string[] }>(
-        `/api/admin/eeg/${encodeURIComponent(participantId)}`,
+        `/api/admin/eeg/${encodeURIComponent(participantId)}${this.eegQuery(sessionId)}`,
         formData
       )
     );
   }
 
-  deleteEeg(participantId: string): Promise<{ ok: true }> {
-    return this.req(this.http.delete<{ ok: true }>(`/api/admin/eeg/${encodeURIComponent(participantId)}`));
+  deleteEeg(participantId: string, sessionId?: number | null): Promise<{ ok: true }> {
+    return this.req(this.http.delete<{ ok: true }>(`/api/admin/eeg/${encodeURIComponent(participantId)}${this.eegQuery(sessionId)}`));
   }
 
   getActivityLogs(participantId: string): Promise<ActivityLogMeta[]> {
@@ -1860,9 +2374,9 @@ export class AdminApiService {
   }
 
   /** Downloads the raw EEG CSV — can't use a plain <a href> since it needs the auth header. */
-  async downloadEeg(participantId: string): Promise<void> {
+  async downloadEeg(participantId: string, sessionId?: number | null): Promise<void> {
     const token = this.auth.token();
-    const res = await fetch(`/api/admin/eeg/${encodeURIComponent(participantId)}/download`, {
+    const res = await fetch(`/api/admin/eeg/${encodeURIComponent(participantId)}/download${this.eegQuery(sessionId)}`, {
       headers: token ? { Authorization: `Bearer ${token}` } : {},
     });
     if (!res.ok) throw new Error(`Download failed: ${res.status}`);
@@ -1871,7 +2385,7 @@ export class AdminApiService {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${participantId}-eeg.csv`;
+    a.download = sessionId ? `${participantId}-eeg-session${sessionId}.csv` : `${participantId}-eeg.csv`;
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -2133,8 +2647,17 @@ export class AdminApiService {
     }
   }
 
-  getSessionSlots(experimentalSessionId: number): Promise<{ slots: SessionSlot[]; calendarConnected: boolean }> {
-    return this.req(this.http.get<{ slots: SessionSlot[]; calendarConnected: boolean }>(`/api/admin/session-slots/${experimentalSessionId}`));
+  /** Status of the local live EEG feed (available only when the portal server runs on the recorder's laptop). */
+  getEegLiveStatus(): Promise<{ available: boolean; recorderConnected: boolean; connected?: boolean; lastFrameAgeMs: number | null }> {
+    return this.req(this.http.get<{ available: boolean; recorderConnected: boolean; connected?: boolean; lastFrameAgeMs: number | null }>('/api/admin/eeg-live/status'));
+  }
+
+  getOverviewStats(researchId: number): Promise<OverviewStats> {
+    return this.req(this.http.get<OverviewStats>(`/api/admin/overview-stats/${researchId}`));
+  }
+
+  getSessionSlots(experimentalSessionId: number): Promise<SessionSlotList> {
+    return this.req(this.http.get<SessionSlotList>(`/api/admin/session-slots/${experimentalSessionId}`));
   }
 
   private async slotCall<T>(call: Promise<T>): Promise<SessionSlotResult<T>> {
@@ -2161,7 +2684,7 @@ export class AdminApiService {
 
   addSessionSlotAttendees(
     slotId: number,
-    body: { participantIds?: string[]; syncGroup?: boolean; skipConflicts?: boolean }
+    body: { participantIds?: string[]; skipConflicts?: boolean }
   ): Promise<SessionSlotResult<{ added: number; withoutEmail: number; skipped: number }>> {
     return this.slotCall(
       this.req(this.http.post<{ added: number; withoutEmail: number; skipped: number }>(`/api/admin/session-slots/slot/${slotId}/attendees`, body))
@@ -2172,8 +2695,62 @@ export class AdminApiService {
     return this.req(this.http.delete<{ ok: true }>(`/api/admin/session-slots/slot/${slotId}/attendees/${guid}`));
   }
 
-  updateSessionSlotNotesTags(slotId: number, notes: string | null, tags: string[]): Promise<{ ok: true }> {
-    return this.req(this.http.put<{ ok: true }>(`/api/admin/session-slots/slot/${slotId}/notes-tags`, { notes, tags }));
+  updateSessionSlotTags(slotId: number, tags: string[]): Promise<{ ok: true }> {
+    return this.req(this.http.put<{ ok: true }>(`/api/admin/session-slots/slot/${slotId}/tags`, { tags }));
+  }
+
+  addSessionSlotComment(slotId: number, body: string, parentId: number | null = null): Promise<SessionSlotResult<{ id: number }>> {
+    return this.slotCall(this.req(this.http.post<{ id: number }>(`/api/admin/session-slots/slot/${slotId}/comments`, { body, parentId })));
+  }
+
+  updateSessionSlotComment(commentId: number, body: string): Promise<SessionSlotResult<{}>> {
+    return this.slotCall(this.req(this.http.put<{}>(`/api/admin/session-slots/comment/${commentId}`, { body })));
+  }
+
+  deleteSessionSlotComment(commentId: number): Promise<SessionSlotResult<{}>> {
+    return this.slotCall(this.req(this.http.delete<{}>(`/api/admin/session-slots/comment/${commentId}`)));
+  }
+
+  // ── Slot booking (the SLOT_BOOKING protocol step): the researcher's slots and who booked them ────────────────────────────────────
+
+  getBookingSteps(researchId: number): Promise<{ steps: BookingStepSummary[] }> {
+    return this.req(this.http.get<{ steps: BookingStepSummary[] }>(`/api/admin/booking/${researchId}/steps`));
+  }
+
+  getBookingSlots(researchId: number, stepId: number): Promise<BookingSlotsResponse> {
+    return this.req(this.http.get<BookingSlotsResponse>(`/api/admin/booking/${researchId}/steps/${stepId}/slots`));
+  }
+
+  private async bookingCall<T>(call: Promise<T>): Promise<BookingResult<T>> {
+    try {
+      return { ok: true, ...(await call) } as BookingResult<T>;
+    } catch (err: any) {
+      return { ok: false, error: err?.error?.error ?? 'SERVER_ERROR' };
+    }
+  }
+
+  createBookingSlots(researchId: number, stepId: number, body: BookingCreateInput): Promise<BookingResult<{ created: number }>> {
+    return this.bookingCall(this.req(this.http.post<{ created: number }>(`/api/admin/booking/${researchId}/steps/${stepId}/slots`, body)));
+  }
+
+  updateBookingSlot(researchId: number, slotId: number, body: BookingSlotUpdate): Promise<BookingResult<{ affectedBookings: number }>> {
+    return this.bookingCall(this.req(this.http.put<{ affectedBookings: number }>(`/api/admin/booking/${researchId}/slots/${slotId}`, body)));
+  }
+
+  deleteBookingSlot(researchId: number, slotId: number): Promise<BookingResult<{}>> {
+    return this.bookingCall(this.req(this.http.delete<{}>(`/api/admin/booking/${researchId}/slots/${slotId}`)));
+  }
+
+  cancelBookingReservation(researchId: number, reservationId: number): Promise<BookingResult<{}>> {
+    return this.bookingCall(this.req(this.http.delete<{}>(`/api/admin/booking/${researchId}/reservations/${reservationId}`)));
+  }
+
+  getBookingSharedLink(researchId: number, stepId: number): Promise<BookingResult<{ url: string }>> {
+    return this.bookingCall(this.req(this.http.get<{ url: string }>(`/api/admin/booking/${researchId}/steps/${stepId}/shared-link`)));
+  }
+
+  regenerateBookingSharedLink(researchId: number, stepId: number): Promise<BookingResult<{ url: string }>> {
+    return this.bookingCall(this.req(this.http.post<{ url: string }>(`/api/admin/booking/${researchId}/steps/${stepId}/shared-link/regenerate`, {})));
   }
 
   deleteSessionSlot(slotId: number): Promise<{ ok: true }> {
@@ -2304,6 +2881,21 @@ export class AdminApiService {
     return this.protocolAction(`${researchId}/participants/${encodeURIComponent(participantId)}/steps/${stepId}/complete`);
   }
 
+  /** The questions of an interview step with the answers saved so far for one participant. */
+  getInterview(researchId: number, participantId: string, stepId: number): Promise<InterviewDoc> {
+    return this.req(this.http.get<InterviewDoc>(`/api/admin/protocol-progress/${researchId}/participants/${encodeURIComponent(participantId)}/steps/${stepId}/interview`));
+  }
+
+  /** Saves the typed answers: a draft, or (complete) the finished interview, which also completes the protocol step. */
+  async saveInterview(researchId: number, participantId: string, stepId: number, answers: Record<string, string>, complete: boolean): Promise<{ ok: boolean; error?: string }> {
+    try {
+      await this.req(this.http.put(`/api/admin/protocol-progress/${researchId}/participants/${encodeURIComponent(participantId)}/steps/${stepId}/interview`, { answers, complete }));
+      return { ok: true };
+    } catch (err: any) {
+      return { ok: false, error: err?.error?.error ?? 'SERVER_ERROR' };
+    }
+  }
+
   skipProtocolStep(researchId: number, participantId: string, stepId: number): Promise<ProtocolEngineResult> {
     return this.protocolAction(`${researchId}/participants/${encodeURIComponent(participantId)}/steps/${stepId}/skip`);
   }
@@ -2316,7 +2908,7 @@ export class AdminApiService {
 
   async saveResearchDesign(
     researchId: number,
-    body: Pick<ResearchDesignDoc, 'design' | 'variables' | 'groups' | 'tasks'>,
+    body: Pick<ResearchDesignDoc, 'design' | 'variables' | 'groups' | 'tasks' | 'hypothesesList' | 'threats'>,
   ): Promise<{ ok: true; doc: ResearchDesignDoc } | { ok: false; error: string; name?: string }> {
     try {
       return { ok: true, doc: await this.req(this.http.put<ResearchDesignDoc>(`/api/admin/research-design/${researchId}`, body)) };
@@ -2399,6 +2991,103 @@ export class AdminApiService {
     }
   }
 
+  /** Material step: uploads (replaces) the PDF of a saved step. */
+  async uploadProtocolStepPdf(researchId: number, stepId: number, file: File): Promise<{ ok: true; filename: string; size: number } | { ok: false; error: string }> {
+    try {
+      const formData = new FormData();
+      formData.append('file', file, file.name);
+      const r = await this.req(this.http.put<{ ok: true; filename: string; size: number }>(`/api/admin/protocol/${researchId}/steps/${stepId}/pdf`, formData));
+      return { ok: true, filename: r.filename, size: r.size };
+    } catch (err: any) {
+      return { ok: false, error: err?.error?.error ?? 'SERVER_ERROR' };
+    }
+  }
+
+  async deleteProtocolStepPdf(researchId: number, stepId: number): Promise<{ ok: true } | { ok: false; error: string }> {
+    try {
+      await this.req(this.http.delete<{ ok: true }>(`/api/admin/protocol/${researchId}/steps/${stepId}/pdf`));
+      return { ok: true };
+    } catch (err: any) {
+      return { ok: false, error: err?.error?.error ?? 'SERVER_ERROR' };
+    }
+  }
+
+  /** Opens the step's PDF in a new tab (a plain link cannot carry the auth header). */
+  async openProtocolStepPdf(researchId: number, stepId: number): Promise<void> {
+    const token = this.auth.token();
+    const res = await fetch(`/api/admin/protocol/${researchId}/steps/${stepId}/pdf`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+    if (!res.ok) throw new Error(`PDF failed: ${res.status}`);
+    const url = URL.createObjectURL(await res.blob());
+    window.open(url, '_blank', 'noopener');
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  }
+
+  /** Laboratory design: the researcher opens one review session (the participant is in the lab). Answers with the Code Review link to open. */
+  async openLabSession(researchId: number, participantId: string, sessionId: number): Promise<{ ok: true; labUrl: string } | { ok: false; error: string; unlockAt?: string | null; missing?: { titleSr: string; titleEn: string }[] | null }> {
+    try {
+      const r = await this.req(this.http.post<{ ok: true; labUrl: string }>(
+        `/api/admin/protocol-progress/${researchId}/participants/${encodeURIComponent(participantId)}/review-sessions/${sessionId}/open`, {}));
+      return { ok: true, labUrl: r.labUrl };
+    } catch (err: any) {
+      return { ok: false, error: err?.error?.error ?? 'SERVER_ERROR', unlockAt: err?.error?.unlockAt ?? null, missing: err?.error?.missing ?? null };
+    }
+  }
+
+  /** Laboratory design: after the baseline the researcher lets the participant start the review. */
+  async releaseLabSession(researchId: number, participantId: string, sessionId: number): Promise<{ ok: true } | { ok: false; error: string }> {
+    try {
+      await this.req(this.http.post<{ ok: true }>(
+        `/api/admin/protocol-progress/${researchId}/participants/${encodeURIComponent(participantId)}/review-sessions/${sessionId}/release`, {}));
+      return { ok: true };
+    } catch (err: any) {
+      return { ok: false, error: err?.error?.error ?? 'SERVER_ERROR' };
+    }
+  }
+
+  /** A questionnaire step with "open on site": opens it for the participant who is present; answers with the address to open. */
+  async openStepOnSite(researchId: number, participantId: string, stepId: number): Promise<{ ok: true; url: string } | { ok: false; error: string }> {
+    try {
+      const r = await this.req(this.http.post<{ ok: true; url: string }>(
+        `/api/admin/protocol-progress/${researchId}/participants/${encodeURIComponent(participantId)}/steps/${stepId}/open-on-site`, {}));
+      return { ok: true, url: r.url };
+    } catch (err: any) {
+      return { ok: false, error: err?.error?.error ?? 'SERVER_ERROR' };
+    }
+  }
+
+  /** Takes an opened session back (only before its baseline recording started). */
+  async closeLabSession(researchId: number, participantId: string, sessionId: number): Promise<{ ok: true } | { ok: false; error: string }> {
+    try {
+      await this.req(this.http.delete<{ ok: true }>(
+        `/api/admin/protocol-progress/${researchId}/participants/${encodeURIComponent(participantId)}/review-sessions/${sessionId}/open`));
+      return { ok: true };
+    } catch (err: any) {
+      return { ok: false, error: err?.error?.error ?? 'SERVER_ERROR' };
+    }
+  }
+
+  /** Excludes a participant from the study (or takes it back). */
+  /** The address of the participant's page of steps (created when missing); send=true also mails it again. */
+  async participantPortal(researchId: number, participantId: string, send = false): Promise<{ ok: boolean; url?: string; reason?: string }> {
+    try {
+      const r = await this.req(this.http.post<{ ok: boolean; url: string; reason?: string | null }>(
+        `/api/admin/protocol-progress/${researchId}/participants/${encodeURIComponent(participantId)}/portal`, { send }));
+      return { ok: r.ok, url: r.url, reason: r.reason ?? undefined };
+    } catch (err: any) {
+      return { ok: false, reason: err?.error?.reason ?? err?.error?.error ?? 'SERVER_ERROR' };
+    }
+  }
+
+  async setParticipantExclusion(researchId: number, participantId: string, excluded: boolean, reason?: string): Promise<{ ok: true } | { ok: false; error: string }> {
+    try {
+      await this.req(this.http.put<{ ok: true }>(
+        `/api/admin/protocol-progress/${researchId}/participants/${encodeURIComponent(participantId)}/exclusion`, { excluded, reason }));
+      return { ok: true };
+    } catch (err: any) {
+      return { ok: false, error: err?.error?.error ?? 'SERVER_ERROR' };
+    }
+  }
+
   /** Balanced random assignment of every participant that still needs a group and/or a task. preview=true only computes it;
    *  reset=true also re-draws the ones a previous random run placed (and that have not started). */
   async randomizeGroups(researchId: number, opts: { preview: boolean; seed?: string; reset?: boolean }): Promise<RandomizeResult | { error: string }> {
@@ -2453,11 +3142,21 @@ export class AdminApiService {
 export type DesignApproach = 'EXPERIMENTAL' | 'QUASI_EXPERIMENTAL' | 'CORRELATIONAL' | 'DESCRIPTIVE';
 export type DesignSubject = 'BETWEEN' | 'WITHIN' | 'MIXED' | 'SINGLE_GROUP';
 export type DesignTime = 'CROSS_SECTIONAL' | 'PRE_POST' | 'REPEATED' | 'CROSSOVER';
-export type DesignFactor = 'SINGLE_FACTOR' | 'FACTORIAL';
+export type DesignFactor = 'SINGLE_FACTOR' | 'FACTORIAL' | 'FRACTIONAL' | 'NESTED';
+/** The five designs of the ESI lecture "Dizajniranje eksperimenata" (one question, five designs). */
+export type NamedDesign = 'D1_BETWEEN_ONE_OBJECT' | 'D2_WITHIN_ONE_OBJECT' | 'D3_WITHIN_TWO_OBJECTS' | 'D4_AB_BLOCKED' | 'D5_CROSSOVER';
+export type SamplingStrategy = 'CONVENIENCE' | 'SIMPLE_RANDOM' | 'STRATIFIED' | 'SYSTEMATIC' | 'CLUSTER' | 'SNOWBALL' | 'QUOTA';
+export type VariableScale = 'NOMINAL' | 'ORDINAL' | 'INTERVAL' | 'RATIO';
+/** Where an extraneous variable comes from (lecture: subjects, objects, environment, time). */
+export type VariableSource = 'SUBJECTS' | 'OBJECTS' | 'ENVIRONMENT' | 'TIME';
+export type ValidityType = 'CONCLUSION' | 'INTERNAL' | 'CONSTRUCT' | 'EXTERNAL';
+export type ThreatStrategy = 'RANDOMIZATION' | 'BLOCKING' | 'CONSTANCY' | 'BETWEEN_SUBJECTS' | 'ISOLATION' | 'BLINDING' | 'ACCEPTED';
+export type HypothesisDirection = 'TWO_SIDED' | 'ONE_SIDED';
 export type DesignControl = 'NONE' | 'NO_TREATMENT' | 'PLACEBO_ACTIVE' | 'WAITLIST' | 'TREATMENT_AS_USUAL';
 export type DesignBlinding = 'NONE' | 'SINGLE' | 'DOUBLE';
 export type AssignmentMode = 'MANUAL' | 'RANDOM';
-export type VariableRole = 'INDEPENDENT' | 'DEPENDENT' | 'CONTROL' | 'MODERATOR' | 'MEDIATOR' | 'COVARIATE';
+/** INDEPENDENT = factor, DEPENDENT = response, CONTROL = held constant (parameter), BLOCKING = blocking variable. The last three are older values. */
+export type VariableRole = 'INDEPENDENT' | 'DEPENDENT' | 'CONTROL' | 'BLOCKING' | 'MODERATOR' | 'MEDIATOR' | 'COVARIATE';
 
 export interface ResearchDesignData {
   approach: DesignApproach | null;
@@ -2467,8 +3166,16 @@ export interface ResearchDesignData {
   controlCondition: DesignControl | null;
   blinding: DesignBlinding | null;
   assignmentMode: AssignmentMode;
+  /** Older free-text field, kept for researches that already used it. */
   hypotheses: string | null;
   notes: string | null;
+  researchQuestion: string | null;
+  namedDesign: NamedDesign | null;
+  samplingStrategy: SamplingStrategy | null;
+  population: string | null;
+  plannedSampleSize: number | null;
+  /** How the random assignment is done and by whom. */
+  assignmentNotes: string | null;
 }
 
 export interface ResearchVariableData {
@@ -2478,6 +3185,24 @@ export interface ResearchVariableData {
   description: string | null;
   levels: string[];
   measurement: string | null;
+  scale?: VariableScale | null;
+  source?: VariableSource | null;
+}
+
+export interface ResearchHypothesisData {
+  id?: number;
+  label: string;
+  nullText: string;
+  altText: string;
+  direction: HypothesisDirection;
+}
+
+export interface ResearchThreatData {
+  id?: number;
+  validityType: ValidityType;
+  threat: string;
+  decision: string | null;
+  strategy: ThreatStrategy | null;
 }
 
 export interface ResearchGroupData {
@@ -2506,6 +3231,8 @@ export interface ResearchDesignDoc {
   setupComplete: boolean;
   design: ResearchDesignData;
   variables: ResearchVariableData[];
+  hypothesesList: ResearchHypothesisData[];
+  threats: ResearchThreatData[];
   groups: ResearchGroupData[];
   /** Study tasks (A / B ...): a second factor, balanced inside each group. */
   tasks: ResearchTaskData[];
@@ -2546,7 +3273,7 @@ export interface RandomizeResult {
 export type ProtocolProgressStatus = 'NOT_REACHED' | 'PENDING' | 'SCHEDULED' | 'SENT' | 'COMPLETED' | 'SKIPPED';
 
 /** What a participant is doing in a Sheets task (only on that step's cell). */
-export type SheetsActivity = 'NOT_OPENED' | 'STARTED' | 'WORKING' | 'SUBMITTED' | 'TIMED_OUT';
+export type SheetsActivity = 'NOT_OPENED' | 'STARTED' | 'WORKING' | 'SUBMITTED' | 'TIMED_OUT' | 'BOOKED' | 'INTERVIEW_DRAFT' | 'INTERVIEWED';
 
 export interface ProtocolCell {
   status: ProtocolProgressStatus;
@@ -2565,9 +3292,14 @@ export interface ProtocolMatrixStep {
   titleSr: string;
   titleEn: string;
   delivery: ProtocolDelivery;
+  /** A booking that opens right after this review session (1 or 2). */
+  afterReviewSession?: number | null;
+  /** An interview step: the researcher types the participant's answers in. */
+  interview?: boolean;
 }
 
 export interface ProtocolMatrixParticipant {
+  review?: ReviewAssignment;
   participantId: string;
   participantCode?: string | null;
   hasEmail: boolean;
@@ -2590,9 +3322,42 @@ export interface ProtocolMatrixParticipant {
   prLabel?: string | null;
   /** Next session slot (YYYY-MM-DD HH:MM) from today on, if any. */
   nextSlot?: string | null;
+  /** Excluded from the study (poor EEG, technical failure, withdrawal). */
+  excluded?: boolean;
+  exclusionReason?: string | null;
+  /** Laboratory design: the state of the two review sessions. */
+  lab?: Pick<LabSession, 'sessionId' | 'name' | 'order' | 'state' | 'unlockAt' | 'prLabel' | 'result'>[];
+  /** The introduction tutorial of a lab research (opened on its own, before session 1). */
+  labIntro?: LabIntro | null;
+}
+
+/** One review session a participant is assigned: the PR and the mode (known from the group right after the import, from the real session later). */
+export interface ReviewAssignmentSession {
+  order: number;
+  sessionId: number;
+  mode: 'REPORT' | 'HYBRID' | 'AI';
+  modeLabelSr: string;
+  modeLabelEn: string;
+  prConfigId: number | null;
+  prLabel: string | null;
+  /** The session row already exists (the protocol reached the Code Review step). */
+  created: boolean;
+  finished: boolean;
+  state: string | null;
+}
+export interface ReviewAssignment {
+  sessions: ReviewAssignmentSession[] | null;
+  /** Why nothing (or only part) can be shown: NO_GROUP, NO_SEQUENCE, NO_MODE, NO_PR. */
+  reason: 'NO_GROUP' | 'NO_SEQUENCE' | 'NO_MODE' | 'NO_PR' | null;
 }
 
 export interface ProtocolMatrix {
+  /** The protocol has a Code Review step: every participant has a review assignment (PR and mode). */
+  reviewDesign?: boolean;
+  reviewPrs?: { id: number; label: string }[];
+  reviewModes?: { code: 'REPORT' | 'HYBRID' | 'AI'; labelSr: string; labelEn: string }[];
+  /** The Code Review step uses the laboratory design (sequences per group, sessions opened by the researcher). */
+  labDesign?: boolean;
   groups: { id: number; name: string; weight: number; isControl: boolean }[];
   tasks?: { id: number; name: string; weight: number }[];
   prTasks?: { id: number; label: string }[];
@@ -2602,6 +3367,16 @@ export interface ProtocolMatrix {
 
 export interface ProtocolTimelineStep {
   id: number;
+  /** Questionnaire step that the researcher opens on site (nothing is e-mailed). */
+  onSite?: boolean;
+  /** An interview step: the researcher types the participant's answers in (nothing is e-mailed or linked). */
+  interview?: boolean;
+  /** The laboratory Code Review step (it holds both sessions). */
+  labMode?: boolean;
+  /** A booking that opens right after this review session (1 or 2). */
+  afterReviewSession?: number | null;
+  /** Delivered together with the others but never holds the participant back. */
+  optional?: boolean;
   stepType: ProtocolStepType;
   titleSr: string;
   titleEn: string;
@@ -2630,6 +3405,12 @@ export interface ProtocolTimeline {
   prLabel?: string | null;
   /** The Code Review sessions created for this participant and whether each is finished. */
   reviewSessions?: { sessionId: number; name: string; finished: boolean; finishedAt: string | null }[];
+  /** Laboratory design: the two review sessions with their state, null for any other design. */
+  lab?: { minGapMinutes: number; baseline: boolean; sessions: LabSession[]; subSteps?: LabSubStep[]; scheduledFor?: string | null; link?: string | null; linkLocalOnly?: boolean; intro?: LabIntro | null } | null;
+  /** The participant's own page of steps, when the research uses it (url null until it has been created). */
+  portal?: { url: string | null } | null;
+  excluded?: boolean;
+  exclusionReason?: string | null;
   /** Appointments (termini) this participant is invited to. */
   slots?: { id: number; date: string; time: string; durationMinutes: number; kind: 'ONLINE' | 'IN_PERSON'; meetingUrl: string | null; location: string | null; stepId: number | null; calendarUrl: string | null }[];
   started: boolean;
@@ -2651,13 +3432,85 @@ export interface ProtocolStartAllResult {
   limited: boolean;
 }
 
+// ── Slot booking types ────────────────────────────────────────────────────────────────────────
+
+export type BookingResult<T> = ({ ok: true } & T) | { ok: false; error: string };
+
+export interface BookingStepSummary {
+  id: number;
+  titleSr: string;
+  titleEn: string;
+  config: ProtocolStepConfig;
+  slotCount: number;
+  bookedCount: number;
+}
+
+export interface BookingReservationRow {
+  id: number;
+  participantId: string;
+  participantCode: string | null;
+  email: string | null;
+  groupName: string | null;
+  bookedAt: string;
+}
+
+export interface BookingSlotRow {
+  id: number;
+  stepId: number;
+  /** 'YYYY-MM-DD' (Belgrade local date). */
+  date: string;
+  /** 'HH:MM'. */
+  startTime: string;
+  durationMinutes: number;
+  capacity: number;
+  bookedCount: number;
+  kind: 'ONLINE' | 'IN_PERSON';
+  meetingUrl: string | null;
+  location: string | null;
+  groupId: number | null;
+  groupName: string | null;
+  /** The experimental session (day) that holds this slot's mirror; null until it exists. */
+  /** Title given when the slot was made (slots from before it existed have none). */
+  title: string | null;
+  experimentalSessionId: number | null;
+  researchTaskId: number | null;
+  taskName: string | null;
+  active: boolean;
+  past: boolean;
+  reservations: BookingReservationRow[];
+}
+
+export interface BookingSlotsResponse {
+  step: { id: number; titleSr: string; titleEn: string; config: ProtocolStepConfig };
+  slots: BookingSlotRow[];
+}
+
+export interface BookingSlotDetails {
+  /** Required when creating; it becomes the name of the experimental session of the day. Left out on an update = unchanged. */
+  title?: string;
+  kind: 'ONLINE' | 'IN_PERSON';
+  capacity: number;
+  durationMinutes: number;
+  meetingUrl?: string | null;
+  location?: string | null;
+  groupId?: number | null;
+  researchTaskId?: number | null;
+}
+
+export type BookingCreateInput = BookingSlotDetails & (
+  | { mode: 'single'; date: string; startTime: string }
+  | { mode: 'range'; dates: string[]; from: string; to: string; gapMinutes?: number }
+);
+
+export type BookingSlotUpdate = BookingSlotDetails & { date: string; startTime: string; active: boolean };
+
 // ── Research protocol types ───────────────────────────────────────────────────────────────────
 
 export type ProtocolStepType =
   | 'CONSENT' | 'DEMOGRAPHIC' | 'QUESTIONNAIRE' | 'REI40' | 'BIGFIVE' | 'NASA_TLX'
-  | 'EXTERNAL_LINK' | 'MESSAGE' | 'MANUAL' | 'EXPERIMENT';
+  | 'EXTERNAL_LINK' | 'MESSAGE' | 'MANUAL' | 'EXPERIMENT' | 'SLOT_BOOKING' | 'MATERIAL';
 /** The kind of task an EXPERIMENT step ("experimental session") wraps. SHEETS and CODE_REVIEW are superadmin-only. */
-export type ProtocolTaskKind = 'GENERIC_TASK' | 'GOOGLE_FORM' | 'SHEETS' | 'CODE_REVIEW' | 'OTHER';
+export type ProtocolTaskKind = 'GENERIC_TASK' | 'GOOGLE_FORM' | 'SHEETS' | 'CODING' | 'CODE_REVIEW' | 'OTHER';
 export type ProtocolDelivery = 'AUTO' | 'AFTER_DELAY' | 'MANUAL';
 
 export type ReviewMode = 'AI' | 'REPORT' | 'HYBRID';
@@ -2669,14 +3522,176 @@ export interface ProtocolStepConfig {
   defaultMode?: ReviewMode;
   modeByGroup?: { groupId: number; mode: ReviewMode }[];
   includeIntro?: boolean;
+  /** Lab design: a short tutorial review (Intro) before the first session's instrument setup. */
+  labIntro?: boolean;
+  /** Interview step (set by the server from the questionnaire's kind): the researcher fills it in. */
+  interview?: boolean;
+  /** Interview / booking / questionnaire that comes right after review session 1 or 2 (the lab step is before it). */
+  afterReviewSession?: number | null;
   /** Questionnaire step only: a group's own questionnaire; groups not listed get the step's default one. */
   questionnaireByGroup?: { groupId: number; questionnaireId: number }[];
   /** Questionnaire step: "a different questionnaire per group" is switched on (the step's own questionnaire is then only the fallback). */
   byGroup?: boolean;
   /** Questionnaire right after the Sheets task: opens on the hand-in page instead of arriving by e-mail. */
   openImmediately?: boolean;
+  /** Questionnaire right after the lab review sessions: the researcher opens it for the participant who is present (nothing is e-mailed). */
+  onSite?: boolean;
   bodySr?: string;
   bodyEn?: string;
+  /** Slot booking step: one e-mailed link per participant, or one shared link the researcher hands out. */
+  distribution?: 'PERSONAL' | 'SHARED';
+  /** Slot booking step: may the participant cancel / change their booking, and until how many hours before the slot. */
+  allowCancel?: boolean;
+  cancelDeadlineHours?: number;
+  /** Material step: a YouTube link or a direct video file link, whether it has to be watched to the end, and a short text above it. */
+  videoUrl?: string;
+  requireVideoEnd?: boolean;
+  introSr?: string;
+  introEn?: string;
+  /** Code Review, laboratory design: one two-session sequence per group (mode + PR of each session); the researcher opens the sessions in the lab. */
+  labMode?: boolean;
+  sequenceByGroup?: ReviewSequence[];
+  /** Code Review, review queue: one person reviews several PRs one after another, each started by themselves (nothing is e-mailed, no NASA-TLX). */
+  reviewQueue?: ReviewQueueItem[];
+  /** Minimum time between the end of the first session and the opening of the second. */
+  minGapMinutes?: number;
+  /** Record the guided baseline (5 phases) before each review session. */
+  baseline?: boolean;
+}
+
+/** Summary of the measured times (minutes) of a review queue. */
+export interface ReviewTimeSummary {
+  n: number;
+  median: number | null;
+  mean: number | null;
+  p90: number | null;
+  min: number | null;
+  max: number | null;
+}
+
+/** One participant's review of one PR of a review queue, with the time from the moment the PR was shown to the decision. */
+export interface ReviewQueueRow {
+  participantId: string;
+  participantCode: string | null;
+  position: number;
+  pr: string | null;
+  mode: 'AI' | 'REPORT' | 'HYBRID';
+  finished: boolean;
+  attempts: number;
+  /** Opened more than once: the page was closed in the middle and the PR loaded again, so the time may include a break. */
+  interrupted: boolean;
+  firstOpenedAt: string | null;
+  openedAt: string | null;
+  decidedAt: string | null;
+  minutes: number | null;
+  minutesSinceFirstOpen: number | null;
+  decision: string | null;
+  comment: string | null;
+}
+
+export interface ReviewQueueResult {
+  rows: ReviewQueueRow[];
+  summary: {
+    pairs: number;
+    finished: number;
+    overall: ReviewTimeSummary;
+    withoutInterrupted: ReviewTimeSummary;
+    interrupted: number;
+    byMode: Record<string, ReviewTimeSummary>;
+  };
+}
+
+/** One PR of a review queue and the mode it is reviewed in. */
+export interface ReviewQueueItem {
+  prConfigId: number;
+  mode: ReviewMode;
+}
+
+/** One participant group's sequence: the two sessions in the order they are run. */
+export interface ReviewSequence {
+  groupId: number;
+  sessions: { mode: ReviewMode; prConfigId: number }[];
+}
+
+export interface LabIntro {
+  sessionId: number;
+  order: 0;
+  state: 'FINISHED' | 'IN_PROGRESS' | 'READY';
+  openedAt: string | null;
+  finishedAt: string | null;
+}
+
+export type LabSessionState = 'FINISHED' | 'WAITING_PREVIOUS' | 'TOO_SOON' | 'READY' | 'BASELINE' | 'AWAITING_RELEASE' | 'IN_PROGRESS';
+
+/** One part of the detailed course of the laboratory step (the researcher's participant page). */
+export interface LabSubStep {
+  key: 'INTRO_OPEN' | 'INTRO' | 'INTRO_TLX' | 'OPEN' | 'SETUP' | 'RELEASE' | 'REVIEW' | 'TLX' | 'POST' | 'BOOKING' | 'INTERVIEW' | 'FINAL';
+  state: 'DONE' | 'ACTIVE' | 'WAITING';
+  at: string | null;
+  /** 1 or 2 for the parts that belong to a session. */
+  order?: number;
+  sessionId?: number | null;
+  /** The researcher's action available at this part. */
+  action?: 'OPEN' | 'RELEASE' | null;
+  unlockAt?: string | null;
+  blockedBy?: 'PREVIOUS' | null;
+  phases?: { phase: string; startedAt: string; endedAt: string | null; typedChars: number | null }[];
+  stepId?: number;
+  /** INTERVIEW: some answers are saved but the interview is not finished. */
+  draft?: boolean;
+  slotAt?: string | null;
+  onSite?: boolean;
+}
+
+export interface LabSession {
+  sessionId: number;
+  name: string;
+  order: number;
+  prLabel: string | null;
+  state: LabSessionState;
+  /** TOO_SOON only: when the session can be opened. */
+  unlockAt: string | null;
+  openedAt?: string | null;
+  baselineStartedAt?: string | null;
+  baselineDoneAt?: string | null;
+  /** When the researcher let the participant start the review (after the baseline). */
+  reviewReleasedAt?: string | null;
+  finishedAt?: string | null;
+  baselinePhases?: { phase: string; startedAt: string; endedAt: string | null; typedChars: number | null }[];
+  decisionDone?: boolean;
+  tlxDone?: boolean;
+  postSessionDone?: boolean;
+  /** What the session produced, shown right after it ends (the list of all participants leaves out the long texts). */
+  result?: SessionResult;
+}
+
+/** The EEG recording of a session, as far as it can be judged straight away. */
+export interface SessionEegSummary {
+  /** RECEIVED: parsed. UNREADABLE: the file arrived but is not in the expected format. */
+  state: 'RECEIVED' | 'UNREADABLE';
+  uploadedAt: string;
+  rows: number;
+  /** EEG_QUALITY: usable = Emotiv's EEG Quality >= minEegQuality. CONTACT_QUALITY (older recordings): contact quality >= minSignalQuality. */
+  criterion?: 'EEG_QUALITY' | 'CONTACT_QUALITY';
+  minEegQuality?: number | null;
+  minSignalQuality?: number | null;
+  baselineComplete?: boolean;
+  baselinePhases?: { phase: string; complete: boolean; usableShare: number | null; avgEegQuality: number | null }[];
+  /** The lowest usable share of the baseline activities (percent; the pause is not counted). */
+  baselineMinShare?: number | null;
+  baselineWeakest?: { phase: string; usableShare: number } | null;
+  task?: { usableShare: number | null; avgEegQuality: number | null; avgContactQuality: number | null; durationSeconds: number; complete: boolean } | null;
+}
+
+export interface SessionResult {
+  sessionId: number;
+  decision: { value: string; comment: string | null; hasComment: boolean; decidedAt: string; mode: string | null } | null;
+  /** Minutes from the researcher's release to the decision. */
+  reviewMinutes: number | null;
+  tlx: { score: number | null; kind: 'WEIGHTED' | 'RAW'; timedOut: boolean; completedAt: string } | null;
+  post: { completedAt: string; answers: Record<string, unknown> | null } | null;
+  chat: { user: number; assistant: number } | null;
+  eeg: SessionEegSummary | null;
 }
 
 export interface ProtocolStep {
@@ -2692,10 +3707,12 @@ export interface ProtocolStep {
   emailMessageEn: string | null;
   /** Participants who already have progress on this step — the step is then locked. */
   participantsStarted: number;
+  /** Material step: the uploaded PDF (name and size), null when there is none. */
+  pdf?: { filename: string; size: number } | null;
 }
 
 /** What the editor sends back: existing steps carry their id, new ones don't. */
-export type ProtocolStepInput = Omit<ProtocolStep, 'id' | 'participantsStarted'> & { id?: number };
+export type ProtocolStepInput = Omit<ProtocolStep, 'id' | 'participantsStarted' | 'pdf'> & { id?: number };
 
 export interface ProtocolConfig {
   flowMode: FlowMode;
@@ -2740,10 +3757,30 @@ export interface QuestionnaireItem {
   required: boolean;
 }
 
+/** SURVEY: the participant answers. INTERVIEW: the researcher types the answers in during a conversation. */
+export type QuestionnaireKind = 'SURVEY' | 'INTERVIEW';
+
+export interface InterviewDoc {
+  stepId: number;
+  stepTitleSr: string;
+  stepTitleEn: string;
+  titleSr: string;
+  titleEn: string;
+  items: { itemKey: string; itemType: 'TEXT' | 'HEADING'; promptSr: string; promptEn: string }[];
+  /** itemKey -> the text typed in. */
+  answers: Record<string, string>;
+  exists: boolean;
+  /** null when nothing has been saved yet. */
+  isDraft: boolean | null;
+  savedAt: string | null;
+  status: ProtocolProgressStatus;
+}
+
 export interface QuestionnaireSummary {
   id: number;
   titleSr: string;
   titleEn: string;
+  kind: QuestionnaireKind;
   createdAt: string;
   itemCount: number;
   responseCount: number;
@@ -2754,6 +3791,7 @@ export interface QuestionnaireDetail {
   id: number;
   titleSr: string;
   titleEn: string;
+  kind: QuestionnaireKind;
   createdAt: string;
   responseCount: number;
   usedInSteps: number;
@@ -2763,5 +3801,6 @@ export interface QuestionnaireDetail {
 export interface QuestionnaireBody {
   titleSr: string;
   titleEn: string;
+  kind?: QuestionnaireKind;
   items: QuestionnaireItem[];
 }

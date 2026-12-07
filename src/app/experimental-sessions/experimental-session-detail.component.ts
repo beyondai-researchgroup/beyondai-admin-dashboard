@@ -49,6 +49,8 @@ export class ExperimentalSessionDetailComponent {
 
   readonly deleting = signal(false);
   readonly deleteError = signal(false);
+  /** The server refused to move or delete the day because it holds slots participants book themselves. */
+  readonly blockedByBooking = signal(false);
 
   /** Group of the session ('' = none) and the groups of the research to pick from. */
   readonly groupValue = signal<string>('');
@@ -157,6 +159,7 @@ export class ExperimentalSessionDetailComponent {
     if (this.saving() || !this.form.value.sessionDate) return;
     this.saving.set(true);
     this.saveError.set(false);
+    this.blockedByBooking.set(false);
     this.saved.set(false);
     try {
       await this.api.updateExperimentalSession(this.id, {
@@ -167,8 +170,9 @@ export class ExperimentalSessionDetailComponent {
       });
       this.saved.set(true);
       this.refreshKey.update((n) => n + 1);
-    } catch {
-      this.saveError.set(true);
+    } catch (err) {
+      if (this.isBookingBlock(err)) this.blockedByBooking.set(true);
+      else this.saveError.set(true);
     } finally {
       this.saving.set(false);
     }
@@ -180,13 +184,19 @@ export class ExperimentalSessionDetailComponent {
 
     this.deleting.set(true);
     this.deleteError.set(false);
+    this.blockedByBooking.set(false);
     try {
       await this.api.deleteExperimentalSession(this.id);
       this.router.navigate(['/experimental-sessions']);
-    } catch {
-      this.deleteError.set(true);
+    } catch (err) {
+      if (this.isBookingBlock(err)) this.blockedByBooking.set(true);
+      else this.deleteError.set(true);
       this.deleting.set(false);
     }
+  }
+
+  private isBookingBlock(err: unknown): boolean {
+    return (err as { error?: { error?: string } } | null)?.error?.error === 'HAS_BOOKING_SLOTS';
   }
 
   rowKey(row: ExperimentalSessionParticipantRow): string {

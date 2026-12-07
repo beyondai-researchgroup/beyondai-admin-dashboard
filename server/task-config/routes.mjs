@@ -17,10 +17,14 @@ router.use(requireAuth);
 const MAX_GOOGLE_FORMS_URL_LENGTH = 2000;
 const MAX_TASK_INSTRUCTIONS_LENGTH = 5000;
 
-// Adding a 4th type later is exactly this: append here + a new small frontend component + a
-// new @switch case in task-config.component.html — same low-cost extensibility pattern this
-// codebase already uses for REI40_VARIANTS.
-export const TASK_TYPES = ['PR_REVIEW', 'GOOGLE_FORMS', 'GENERIC'];
+// The task of a research (2026-11): the one place where its kind is defined. Adding another type is: append here + a small frontend
+// component + a new @case in task-config.component.html — same low-cost extensibility pattern this codebase uses for REI40_VARIANTS.
+//   PR_REVIEW    Code Review AI           GOOGLE_FORMS  a form + its results (+ R analysis)     GENERIC  tasks with a PDF / text and a hand-in
+//   SHEETS       tables (sheets app)      CODING        programmer task (code app)
+export const TASK_TYPES = ['PR_REVIEW', 'GOOGLE_FORMS', 'GENERIC', 'SHEETS', 'CODING'];
+
+/** The two module flags that gate the menu entries and the apps follow the task type: the sheets / code module is on only for its own type. */
+export const taskTypeFlags = (taskType) => ({ usesSheets: taskType === 'SHEETS', usesCode: taskType === 'CODING' });
 
 function scopeGuard(req, res, id) {
   try {
@@ -80,8 +84,10 @@ router.put('/:researchId', async (req, res) => {
 
   try {
     const sql = getDb();
+    const flags = taskTypeFlags(taskType);
     const rows = await sql`
-      UPDATE "Research" SET "TaskType" = ${taskType} WHERE "Id" = ${id} RETURNING "Id"
+      UPDATE "Research" SET "TaskType" = ${taskType}, "UsesSheets" = ${flags.usesSheets}, "UsesCode" = ${flags.usesCode}
+      WHERE "Id" = ${id} RETURNING "Id"
     `;
     if (!rows.length) {
       res.status(404).json({ error: 'Research not found' });

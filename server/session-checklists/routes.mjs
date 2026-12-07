@@ -3,6 +3,7 @@ import { getDb } from '../db.mjs';
 import { requireAuth } from '../auth/middleware.mjs';
 import { resolveResearchScope, ScopeForbiddenError } from '../scope.mjs';
 import { hasMinRole } from '../roles.mjs';
+import { syncSlotMembership } from '../session-slots/membership.mjs';
 
 // Checklist of an experimental session: a template (the items every termin of the session starts with) and, for each termin
 // (an "individual session": one time slot for a participant, a group or everyone), its own copy the researcher can change and
@@ -66,6 +67,7 @@ router.get('/:sessionId', async (req, res) => {
     if (!session) return;
     const template = await loadTemplate(sql, session.Id);
     await materialize(sql, session, template);
+    await syncSlotMembership(sql, session.ResearchId);
 
     const slots = await sql`
       SELECT s."Id", TO_CHAR(s."StartTime", 'HH24:MI') AS "StartTime", s."DurationMinutes", s."Kind", s."Location", s."AudienceType", g."Name" AS "GroupName",

@@ -25,7 +25,7 @@
           <th>{{ 'GENERIC_TASK_RESULTS.TASK_LABEL' | translate }}</th>
           <th>{{ 'GENERIC_TASK_RESULTS.SUBMITTED_AT_LABEL' | translate }}</th>
           <th>{{ 'GENERIC_TASK_RESULTS.TIMED_OUT_LABEL' | translate }}</th>
-          <th>{{ 'GENERIC_TASK_RESULTS.FILES_LABEL' | translate }}</th>
+          <th>{{ 'GENERIC_TASK_RESULTS.CONTENT_LABEL' | translate }}</th>
         </tr>
       </thead>
       <tbody>
@@ -43,8 +43,17 @@
               }
             </td>
             <td class="note-actions">
-              @if (!s.files.length) {
-                <span class="field-hint">{{ 'GENERIC_TASK_RESULTS.NO_FILES' | translate }}</span>
+              @if (s.textAnswer) {
+                <details class="answer-text">
+                  <summary>{{ 'GENERIC_TASK_RESULTS.TEXT_ANSWER' | translate }} ({{ s.textAnswer.length }})</summary>
+                  <pre class="answer-pre">{{ s.textAnswer }}</pre>
+                </details>
+              }
+              @if (s.linkUrl) {
+                <a class="row-action answer-link" [href]="s.linkUrl" target="_blank" rel="noopener noreferrer">{{ s.linkUrl }}</a>
+              }
+              @if (!s.files.length && !s.textAnswer && !s.linkUrl) {
+                <span class="field-hint">{{ (s.submissionType === 'NONE' ? 'GENERIC_TASK_RESULTS.NOTHING_EXPECTED' : 'GENERIC_TASK_RESULTS.NO_FILES') | translate }}</span>
               }
               @for (f of s.files; track f.id) {
                 <button type="button" class="btn-ghost row-action" (click)="downloadFile(s.submissionId, f.id, f.filename)">

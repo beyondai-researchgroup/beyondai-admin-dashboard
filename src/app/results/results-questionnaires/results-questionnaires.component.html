@@ -1,6 +1,6 @@
 <div class="page-header page-header--row">
   <h2>{{ 'RESULTS_QUESTIONNAIRES.TITLE' | translate }}</h2>
-  @if (list().length) {
+  @if (list().length && !isPostSession()) {
     <button type="button" class="btn-ghost" [disabled]="exporting()" (click)="exportCsv()">
       @if (exporting()) {
         {{ 'RESULTS_QUESTIONNAIRES.EXPORT_SAVING' | translate }}
@@ -18,7 +18,7 @@
   <app-loading-spinner></app-loading-spinner>
 } @else if (loadError()) {
   <div class="empty-state">{{ 'COMMON.LOAD_ERROR' | translate }}</div>
-} @else if (!list().length) {
+} @else if (!list().length && !postSession()) {
   <div class="empty-state">{{ 'RESULTS_QUESTIONNAIRES.NO_QUESTIONNAIRES' | translate }}</div>
 } @else {
   <div class="filter-row">
@@ -26,7 +26,7 @@
       <label>{{ 'RESULTS_QUESTIONNAIRES.QUESTIONNAIRE_LABEL' | translate }}</label>
       <app-select [options]="questionnaireOptions()" [value]="questionnaireId()" (valueChange)="onQuestionnaireChange($event)"></app-select>
     </div>
-    @if (showStepFilter()) {
+    @if (showStepFilter() && !isPostSession()) {
       <div class="filter-field">
         <label>{{ 'RESULTS_QUESTIONNAIRES.STEP_LABEL' | translate }}</label>
         <app-select [options]="stepOptions()" [value]="stepId() ?? 0" (valueChange)="onStepChange($event)"></app-select>
@@ -34,6 +34,9 @@
     }
   </div>
 
+  @if (isPostSession()) {
+    <app-post-session-results [researchId]="researchIdSignal()"></app-post-session-results>
+  } @else {
   <div class="segmented-control">
     <input type="radio" id="q-mode-raw" name="q-mode" [checked]="mode() === 'raw'" (change)="setMode('raw')" />
     <label for="q-mode-raw">{{ 'RESULTS_QUESTIONNAIRES.TAB_RAW' | translate }}</label>
@@ -80,7 +83,7 @@
                   <td>{{ row.language }}</td>
                   <td>{{ row.submittedAt | date: 'dd.MM.yyyy. HH:mm' }}</td>
                   @for (item of r.items; track item.itemKey) {
-                    <td>{{ displayAnswer(item, row.answers) }}</td>
+                    <td [class.cell-text]="item.type === 'TEXT'">{{ displayAnswer(item, row.answers) }}</td>
                   }
                   @for (name of r.subscales; track name) {
                     <td>{{ row.subscaleScores[name] ?? '-' }}</td>
@@ -126,6 +129,15 @@
                 @case ('TEXT') {
                   @if (!item.textAnswers?.length) {
                     <p class="field-hint">{{ 'RESULTS_QUESTIONNAIRES.NO_ANSWERS' | translate }}</p>
+                  } @else if (item.byParticipant) {
+                    <ul class="text-answer-list text-answer-list--people" data-testid="interview-answers">
+                      @for (a of item.byParticipant; track a.participantId + '-' + a.stepId) {
+                        <li>
+                          <span class="answer-who">{{ a.participantId }}@if (agg.steps.length > 1) { <small> · {{ aggStepTitle(a.stepId) }}</small> }@if (a.groupName) { <small> · {{ a.groupName }}</small> }</span>
+                          <span class="answer-text">{{ a.text }}</span>
+                        </li>
+                      }
+                    </ul>
                   } @else {
                     <ul class="text-answer-list">
                       @for (t of item.textAnswers; track $index) {
@@ -184,5 +196,6 @@
         </div>
       }
     }
+  }
   }
 }

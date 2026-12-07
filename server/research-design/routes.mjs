@@ -5,6 +5,7 @@ import { getDb } from '../db.mjs';
 import { requireAuth } from '../auth/middleware.mjs';
 import { resolveResearchScope, ScopeForbiddenError } from '../scope.mjs';
 import { hasMinRole } from '../roles.mjs';
+import { syncSlotMembership } from '../session-slots/membership.mjs';
 import { planAssignment, applyAssignment, summarize, loadGroups, loadTasks } from './assign.mjs';
 
 // Research design (2026-10): what kind of study this is, its variables and its participant groups.
@@ -21,20 +22,24 @@ export const DESIGN_FIELDS = {
   approach: ['EXPERIMENTAL', 'QUASI_EXPERIMENTAL', 'CORRELATIONAL', 'DESCRIPTIVE'],
   subjectDesign: ['BETWEEN', 'WITHIN', 'MIXED', 'SINGLE_GROUP'],
   timeDimension: ['CROSS_SECTIONAL', 'PRE_POST', 'REPEATED', 'CROSSOVER'],
-  factorStructure: ['SINGLE_FACTOR', 'FACTORIAL'],
+  factorStructure: ['SINGLE_FACTOR', 'FACTORIAL', 'FRACTIONAL', 'NESTED'],
   controlCondition: ['NONE', 'NO_TREATMENT', 'PLACEBO_ACTIVE', 'WAITLIST', 'TREATMENT_AS_USUAL'],
   blinding: ['NONE', 'SINGLE', 'DOUBLE'],
-};
-const DESIGN_COLUMNS = {
-  approach: 'Approach',
-  subjectDesign: 'SubjectDesign',
-  timeDimension: 'TimeDimension',
-  factorStructure: 'FactorStructure',
-  controlCondition: 'ControlCondition',
-  blinding: 'Blinding',
+  // ESI lecture (2026-11): the five designs and the sampling strategies (Sql/060_research_design_esi.sql).
+  namedDesign: ['D1_BETWEEN_ONE_OBJECT', 'D2_WITHIN_ONE_OBJECT', 'D3_WITHIN_TWO_OBJECTS', 'D4_AB_BLOCKED', 'D5_CROSSOVER'],
+  samplingStrategy: ['CONVENIENCE', 'SIMPLE_RANDOM', 'STRATIFIED', 'SYSTEMATIC', 'CLUSTER', 'SNOWBALL', 'QUOTA'],
 };
 const ASSIGNMENT_MODES = ['MANUAL', 'RANDOM'];
-const VARIABLE_ROLES = ['INDEPENDENT', 'DEPENDENT', 'CONTROL', 'MODERATOR', 'MEDIATOR', 'COVARIATE'];
+// INDEPENDENT = factor, DEPENDENT = response variable, CONTROL = parameter held constant, BLOCKING = blocking variable.
+// MODERATOR / MEDIATOR / COVARIATE are older values: still accepted, no longer offered when adding a variable.
+const VARIABLE_ROLES = ['INDEPENDENT', 'DEPENDENT', 'CONTROL', 'BLOCKING', 'MODERATOR', 'MEDIATOR', 'COVARIATE'];
+const VARIABLE_SCALES = ['NOMINAL', 'ORDINAL', 'INTERVAL', 'RATIO'];
+const VARIABLE_SOURCES = ['SUBJECTS', 'OBJECTS', 'ENVIRONMENT', 'TIME'];
+const VALIDITY_TYPES = ['CONCLUSION', 'INTERNAL', 'CONSTRUCT', 'EXTERNAL'];
+const THREAT_STRATEGIES = ['RANDOMIZATION', 'BLOCKING', 'CONSTANCY', 'BETWEEN_SUBJECTS', 'ISOLATION', 'BLINDING', 'ACCEPTED'];
+const HYPOTHESIS_DIRECTIONS = ['TWO_SIDED', 'ONE_SIDED'];
+const MAX_HYPOTHESES = 12;
+const MAX_THREATS = 30;
 const MAX_VARIABLES = 30;
 const MAX_GROUPS = 12;
 const MAX_TASKS = 8;
@@ -97,9 +102,9 @@ function requireWrite(req, res, researchId) {
 }
 
 async function loadDocument(sql, researchId, setupComplete) {
-  const [designRows, variables, groups, tasks] = await Promise.all([
+  const [designRows, variables, groups, tasks, hypotheses, threats] = await Promise.all([
     sql`SELECT * FROM "ResearchDesign" WHERE "ResearchId" = ${researchId} LIMIT 1`,
-    sql`SELECT "Id","SortOrder","Role","Name","Description","Levels","Measurement" FROM "ResearchVariable" WHERE "ResearchId" = ${researchId} ORDER BY "SortOrder","Id"`,
+    sql`SELECT "Id","SortOrder","Role","Name","Description","Levels","Measurement","Scale","Source" FROM "ResearchVariable" WHERE "ResearchId" = ${researchId} ORDER BY "SortOrder","Id"`,
     sql`
       SELECT g."Id", g."Name", g."Description", g."Weight", g."IsControl",
              (SELECT COUNT(*)::int FROM "Participant" p WHERE p."GroupId" = g."Id") AS "ParticipantCount"
@@ -110,6 +115,8 @@ async function loadDocument(sql, researchId, setupComplete) {
              (SELECT COUNT(*)::int FROM "Participant" p WHERE p."ResearchTaskId" = t."Id") AS "ParticipantCount"
       FROM "ResearchTask" t WHERE t."ResearchId" = ${researchId} ORDER BY t."SortOrder", t."Id"
     `,
+    sql`SELECT "Id","Label","NullText","AltText","Direction" FROM "ResearchHypothesis" WHERE "ResearchId" = ${researchId} ORDER BY "SortOrder","Id"`,
+    sql`SELECT "Id","ValidityType","Threat","Decision","Strategy" FROM "ResearchThreat" WHERE "ResearchId" = ${researchId} ORDER BY "SortOrder","Id"`,
   ]);
   const counts = await sql`
     SELECT COUNT(*)::int AS "Total", COUNT(*) FILTER (WHERE "GroupId" IS NULL)::int AS "Unassigned",
@@ -129,7 +136,15 @@ async function loadDocument(sql, researchId, setupComplete) {
       assignmentMode: d.AssignmentMode ?? 'MANUAL',
       hypotheses: d.Hypotheses ?? null,
       notes: d.Notes ?? null,
+      researchQuestion: d.ResearchQuestion ?? null,
+      namedDesign: d.NamedDesign ?? null,
+      samplingStrategy: d.SamplingStrategy ?? null,
+      population: d.Population ?? null,
+      plannedSampleSize: d.PlannedSampleSize ?? null,
+      assignmentNotes: d.AssignmentNotes ?? null,
     },
+    hypothesesList: hypotheses.map((h) => ({ id: h.Id, label: h.Label, nullText: h.NullText, altText: h.AltText, direction: h.Direction })),
+    threats: threats.map((t) => ({ id: t.Id, validityType: t.ValidityType, threat: t.Threat, decision: t.Decision, strategy: t.Strategy })),
     variables: variables.map((v) => ({
       id: v.Id,
       role: v.Role,
@@ -137,6 +152,8 @@ async function loadDocument(sql, researchId, setupComplete) {
       description: v.Description,
       levels: Array.isArray(v.Levels) ? v.Levels : [],
       measurement: v.Measurement,
+      scale: v.Scale ?? null,
+      source: v.Source ?? null,
     })),
     groups: groups.map((g) => ({
       id: g.Id,
@@ -190,6 +207,20 @@ function normalizeDocument(body) {
   }
   d.hypotheses = cleanText(design.hypotheses);
   d.notes = cleanText(design.notes);
+  if (!isOptionalText(design.researchQuestion, MAX_TEXT)) return { error: `researchQuestion is up to ${MAX_TEXT} characters` };
+  d.researchQuestion = cleanText(design.researchQuestion);
+  if (!isOptionalText(design.population, MAX_SHORT_TEXT) || !isOptionalText(design.assignmentNotes, MAX_SHORT_TEXT)) {
+    return { error: `population and assignmentNotes are up to ${MAX_SHORT_TEXT} characters` };
+  }
+  d.population = cleanText(design.population);
+  d.assignmentNotes = cleanText(design.assignmentNotes);
+  if (design.plannedSampleSize == null || design.plannedSampleSize === '') {
+    d.plannedSampleSize = null;
+  } else {
+    const n = Number(design.plannedSampleSize);
+    if (!Number.isInteger(n) || n < 1 || n > 100000) return { error: 'plannedSampleSize is an integer from 1 to 100000' };
+    d.plannedSampleSize = n;
+  }
 
   if (!Array.isArray(variables) || variables.length > MAX_VARIABLES) {
     return { error: `variables must be an array (up to ${MAX_VARIABLES} entries)` };
@@ -209,13 +240,55 @@ function normalizeDocument(body) {
       levels = raw.levels.map((l) => (typeof l === 'string' ? l.trim() : '')).filter(Boolean);
       if (levels.some((l) => l.length > MAX_LEVEL_LENGTH)) return { error: `A level is up to ${MAX_LEVEL_LENGTH} characters` };
     }
+    const scale = raw.scale == null || raw.scale === '' ? null : raw.scale;
+    if (scale !== null && !VARIABLE_SCALES.includes(scale)) return { error: 'Invalid variable scale' };
+    const source = raw.source == null || raw.source === '' ? null : raw.source;
+    if (source !== null && !VARIABLE_SOURCES.includes(source)) return { error: 'Invalid variable source' };
     vars.push({
       role: raw.role,
       name,
       description: cleanText(raw.description),
       levels,
       measurement: cleanText(raw.measurement),
+      scale,
+      source,
     });
+  }
+
+  // Formal hypotheses and the threats table are optional lists. A request that does not send them leaves them as they are.
+  let hyps;
+  if (body.hypothesesList !== undefined) {
+    if (!Array.isArray(body.hypothesesList) || body.hypothesesList.length > MAX_HYPOTHESES) {
+      return { error: `hypothesesList is an array of up to ${MAX_HYPOTHESES} entries` };
+    }
+    hyps = [];
+    for (const raw of body.hypothesesList) {
+      if (!raw || typeof raw !== 'object') return { error: 'Invalid hypothesis' };
+      const nullText = cleanText(raw.nullText);
+      const altText = cleanText(raw.altText);
+      if (!nullText || !altText) return { error: 'Each hypothesis needs a null and an alternative statement' };
+      if (nullText.length > MAX_SHORT_TEXT || altText.length > MAX_SHORT_TEXT) return { error: 'A hypothesis is too long' };
+      const label = (cleanText(raw.label) ?? '').slice(0, 20);
+      const direction = raw.direction ?? 'TWO_SIDED';
+      if (!HYPOTHESIS_DIRECTIONS.includes(direction)) return { error: 'Invalid hypothesis direction' };
+      hyps.push({ label, nullText, altText, direction });
+    }
+  }
+  let thr;
+  if (body.threats !== undefined) {
+    if (!Array.isArray(body.threats) || body.threats.length > MAX_THREATS) return { error: `threats is an array of up to ${MAX_THREATS} entries` };
+    thr = [];
+    for (const raw of body.threats) {
+      if (!raw || typeof raw !== 'object') return { error: 'Invalid threat' };
+      const threat = cleanText(raw.threat);
+      if (!threat || threat.length > 300) return { error: 'Each threat needs a description (up to 300 characters)' };
+      if (!isOptionalText(raw.decision, 500)) return { error: 'A threat decision is up to 500 characters' };
+      const validityType = raw.validityType ?? 'INTERNAL';
+      if (!VALIDITY_TYPES.includes(validityType)) return { error: 'Invalid validity type' };
+      const strategy = raw.strategy == null || raw.strategy === '' ? null : raw.strategy;
+      if (strategy !== null && !THREAT_STRATEGIES.includes(strategy)) return { error: 'Invalid threat strategy' };
+      thr.push({ validityType, threat, decision: cleanText(raw.decision), strategy });
+    }
   }
 
   if (!Array.isArray(groups) || groups.length > MAX_GROUPS) {
@@ -261,7 +334,7 @@ function normalizeDocument(body) {
       tsks.push({ id: raw.id != null ? Number(raw.id) : null, name, weight });
     }
   }
-  return { design: d, variables: vars, groups: grps, tasks: tsks };
+  return { design: d, variables: vars, groups: grps, tasks: tsks, hypotheses: hyps, threats: thr };
 }
 
 // Replaces the design document. Variables are replaced wholesale (nothing references them). Groups are
@@ -336,22 +409,42 @@ router.put('/:researchId', async (req, res) => {
     const d = doc.design;
     await sql`
       INSERT INTO "ResearchDesign"
-        ("ResearchId","Approach","SubjectDesign","TimeDimension","FactorStructure","ControlCondition","Blinding","AssignmentMode","Hypotheses","Notes","UpdatedAt")
+        ("ResearchId","Approach","SubjectDesign","TimeDimension","FactorStructure","ControlCondition","Blinding","AssignmentMode","Hypotheses","Notes",
+         "ResearchQuestion","NamedDesign","SamplingStrategy","Population","PlannedSampleSize","AssignmentNotes","UpdatedAt")
       VALUES (${researchId}, ${d.approach}, ${d.subjectDesign}, ${d.timeDimension}, ${d.factorStructure}, ${d.controlCondition},
-              ${d.blinding}, ${d.assignmentMode}, ${d.hypotheses}, ${d.notes}, NOW())
+              ${d.blinding}, ${d.assignmentMode}, ${d.hypotheses}, ${d.notes},
+              ${d.researchQuestion}, ${d.namedDesign}, ${d.samplingStrategy}, ${d.population}, ${d.plannedSampleSize}, ${d.assignmentNotes}, NOW())
       ON CONFLICT ("ResearchId") DO UPDATE SET
         "Approach" = EXCLUDED."Approach", "SubjectDesign" = EXCLUDED."SubjectDesign", "TimeDimension" = EXCLUDED."TimeDimension",
         "FactorStructure" = EXCLUDED."FactorStructure", "ControlCondition" = EXCLUDED."ControlCondition", "Blinding" = EXCLUDED."Blinding",
-        "AssignmentMode" = EXCLUDED."AssignmentMode", "Hypotheses" = EXCLUDED."Hypotheses", "Notes" = EXCLUDED."Notes", "UpdatedAt" = NOW()
+        "AssignmentMode" = EXCLUDED."AssignmentMode", "Hypotheses" = EXCLUDED."Hypotheses", "Notes" = EXCLUDED."Notes",
+        "ResearchQuestion" = EXCLUDED."ResearchQuestion", "NamedDesign" = EXCLUDED."NamedDesign", "SamplingStrategy" = EXCLUDED."SamplingStrategy",
+        "Population" = EXCLUDED."Population", "PlannedSampleSize" = EXCLUDED."PlannedSampleSize", "AssignmentNotes" = EXCLUDED."AssignmentNotes", "UpdatedAt" = NOW()
     `;
 
     await sql`DELETE FROM "ResearchVariable" WHERE "ResearchId" = ${researchId}`;
     for (let i = 0; i < doc.variables.length; i++) {
       const v = doc.variables[i];
       await sql`
-        INSERT INTO "ResearchVariable" ("ResearchId","SortOrder","Role","Name","Description","Levels","Measurement")
-        VALUES (${researchId}, ${i}, ${v.role}, ${v.name}, ${v.description}, ${JSON.stringify(v.levels)}::jsonb, ${v.measurement})
+        INSERT INTO "ResearchVariable" ("ResearchId","SortOrder","Role","Name","Description","Levels","Measurement","Scale","Source")
+        VALUES (${researchId}, ${i}, ${v.role}, ${v.name}, ${v.description}, ${JSON.stringify(v.levels)}::jsonb, ${v.measurement}, ${v.scale}, ${v.source})
       `;
+    }
+
+    // Hypotheses and threats reference nothing, so they are replaced wholesale (only when the request carries them).
+    if (doc.hypotheses) {
+      await sql`DELETE FROM "ResearchHypothesis" WHERE "ResearchId" = ${researchId}`;
+      for (let i = 0; i < doc.hypotheses.length; i++) {
+        const h = doc.hypotheses[i];
+        await sql`INSERT INTO "ResearchHypothesis" ("ResearchId","SortOrder","Label","NullText","AltText","Direction") VALUES (${researchId}, ${i}, ${h.label}, ${h.nullText}, ${h.altText}, ${h.direction})`;
+      }
+    }
+    if (doc.threats) {
+      await sql`DELETE FROM "ResearchThreat" WHERE "ResearchId" = ${researchId}`;
+      for (let i = 0; i < doc.threats.length; i++) {
+        const t = doc.threats[i];
+        await sql`INSERT INTO "ResearchThreat" ("ResearchId","SortOrder","ValidityType","Threat","Decision","Strategy") VALUES (${researchId}, ${i}, ${t.validityType}, ${t.threat}, ${t.decision}, ${t.strategy})`;
+      }
     }
 
     try {
@@ -501,6 +594,7 @@ router.put('/:researchId/group-assignments', async (req, res) => {
         WHERE "Guid" = ${p.Guid}
       `;
     }
+    await syncSlotMembership(sql, researchId, { calendar: true });
     res.json({ ok: true, updated: assignments.length });
   } catch (err) {
     console.error('[research-design] assign error:', err);
@@ -545,6 +639,7 @@ router.put('/:researchId/participants/:participantId/group', async (req, res) =>
           "GroupAssignmentRunId" = NULL
       WHERE "Guid" = ${p.Guid}
     `;
+    await syncSlotMembership(sql, researchId, { calendar: true });
     res.json({ ok: true });
   } catch (err) {
     console.error('[research-design] set group error:', err);

@@ -15,6 +15,9 @@
   --color-white: #ffffff;
   --color-navy: #1a2744;
   --color-error: #fc8181;
+  --eeg-good: #34c26a;
+  --eeg-fair: #f5a30a;
+  --eeg-poor: #ef4444;
   --color-error-rgb: 252, 129, 129;
   --color-error-bg: rgba(252, 129, 129, 0.07);
   --color-error-border: rgba(252, 129, 129, 0.25);
@@ -42,6 +45,14 @@
   --color-band-betal: #199e70;
   --color-band-betah: #c98500;
   --color-band-gamma: #d55181;
+  // What the participant was doing in a session (EEG activity lanes): five categorical hues, never re-cycled. Picked by a search for the
+  // largest worst-case OKLab distance between any two under normal, protan, deutan and tritan vision (>= 10.7 dark, >= 11.1 light), with
+  // contrast >= 4.5 on the dark and >= 3.2 on the light chart surface; every lane also carries its text label.
+  --color-activity-ai-chat: #d277f9;
+  --color-activity-docs: #2fbda7;
+  --color-activity-code: #eb881f;
+  --color-activity-description: #a2e879;
+  --color-activity-decision: #feb4f7;
 
   --radius-card: 14px;
   --radius-input: 10px;
@@ -96,6 +107,11 @@
   --color-band-betal: #1baf7a;
   --color-band-betah: #eda100;
   --color-band-gamma: #e87ba4;
+  --color-activity-ai-chat: #5978fd;
+  --color-activity-docs: #9b5896;
+  --color-activity-code: #d55948;
+  --color-activity-description: #5e45cd;
+  --color-activity-decision: #ab2e45;
 
   --shadow-card: 0 0 0 1px var(--color-border), 0 4px 24px rgba(0,0,0,0.08);
   --shadow-elevated: 0 0 0 1px var(--color-border-strong), 0 12px 32px rgba(0,0,0,0.12);
@@ -786,6 +802,12 @@ h3 {
 // Two or more independent toggle-switches side by side (not a mutually-exclusive radio group,
 // so plain flex-wrap rather than `.segmented-control`) — used by the consent-language checkboxes
 // on both Configuration and Study Builder (2026-09-08 follow-up).
+.toggle-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
 .checkbox-row {
   display: flex;
   gap: 24px;
@@ -1382,3 +1404,51 @@ h3 {
   > :first-child, .ProseMirror > :first-child { margin-top: 0; }
   .ProseMirror > :last-child, > :last-child { margin-bottom: 0; }
 }
+
+// Tag as a real label (experimental session termini, participant sessions): tone from the meaning of the tag.
+.tag-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  border: 1px solid transparent;
+  white-space: nowrap;
+
+  &--positive {
+    background: rgba(var(--color-accent-rgb), 0.14);
+    color: var(--color-accent);
+    border-color: rgba(var(--color-accent-rgb), 0.3);
+  }
+
+  &--negative {
+    background: rgba(220, 38, 38, 0.12);
+    color: var(--color-error);
+    border-color: rgba(220, 38, 38, 0.28);
+  }
+
+  &--neutral {
+    background: var(--color-surface-alt);
+    color: var(--color-text-secondary);
+    border-color: var(--color-border-strong);
+  }
+}
+
+.tag-chip__remove {
+  background: none;
+  border: none;
+  padding: 0;
+  margin-left: 1px;
+  color: inherit;
+  opacity: 0.6;
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 1;
+
+  &:hover:not(:disabled) { opacity: 1; }
+  &:focus-visible { outline: none; box-shadow: var(--shadow-focus); border-radius: 4px; }
+}
+

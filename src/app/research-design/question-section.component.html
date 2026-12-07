@@ -1,0 +1,67 @@
+<p class="field-hint section-hint">{{ 'RESEARCH_DESIGN.QUESTION_HINT' | translate }}</p>
+
+<div class="field-group">
+  <label class="field-label">{{ 'RESEARCH_DESIGN.FIELD_RQ' | translate }}</label>
+  <textarea
+    class="text-input textarea"
+    rows="3"
+    maxlength="2000"
+    [placeholder]="'RESEARCH_DESIGN.RQ_PLACEHOLDER' | translate"
+    [ngModel]="store.design().researchQuestion"
+    (ngModelChange)="store.patchDesign({ researchQuestion: $event || null })"
+  ></textarea>
+</div>
+
+<h4 class="sub-title">{{ 'RESEARCH_DESIGN.HYP_TITLE' | translate }}</h4>
+<p class="field-hint section-hint">{{ 'RESEARCH_DESIGN.HYP_HINT' | translate }}</p>
+
+@if (!store.hypotheses().length) {
+  <div class="empty-state small-empty">{{ 'RESEARCH_DESIGN.HYP_EMPTY' | translate }}</div>
+}
+
+<div class="item-list">
+  @for (h of store.hypotheses(); track i; let i = $index) {
+    <div class="item-card">
+      <div class="field-row">
+        <div class="field-group label-field">
+          <label class="field-label">{{ 'RESEARCH_DESIGN.HYP_LABEL' | translate }}</label>
+          <input type="text" class="text-input" maxlength="20" [ngModel]="h.label" (ngModelChange)="store.patchHypothesis(i, { label: $event })" />
+        </div>
+        <div class="field-group role-field">
+          <label class="field-label">{{ 'RESEARCH_DESIGN.HYP_DIRECTION_LABEL' | translate }}</label>
+          <app-select [options]="directionOptions()" [value]="h.direction" (valueChange)="setDirection(i, $event)"></app-select>
+        </div>
+      </div>
+      <div class="field-group">
+        <label class="field-label">{{ 'RESEARCH_DESIGN.HYP_NULL' | translate }}</label>
+        <textarea class="text-input textarea" rows="2" maxlength="1000" [placeholder]="'RESEARCH_DESIGN.HYP_NULL_PLACEHOLDER' | translate" [ngModel]="h.nullText" (ngModelChange)="store.patchHypothesis(i, { nullText: $event })"></textarea>
+      </div>
+      <div class="field-group">
+        <label class="field-label">{{ 'RESEARCH_DESIGN.HYP_ALT' | translate }}</label>
+        <textarea class="text-input textarea" rows="2" maxlength="1000" [placeholder]="'RESEARCH_DESIGN.HYP_ALT_PLACEHOLDER' | translate" [ngModel]="h.altText" (ngModelChange)="store.patchHypothesis(i, { altText: $event })"></textarea>
+      </div>
+      <span class="field-hint">{{ 'RESEARCH_DESIGN.HYP_DIRECTION_HINT.' + h.direction | translate }}</span>
+      <div class="item-card__foot">
+        <span></span>
+        <button type="button" class="btn-ghost remove-btn" (click)="store.removeHypothesis(i)">{{ 'RESEARCH_DESIGN.HYP_REMOVE' | translate }}</button>
+      </div>
+    </div>
+  }
+</div>
+
+<div class="add-row">
+  <button type="button" class="btn-ghost add-btn" [disabled]="store.hypotheses().length >= 12" (click)="store.addHypothesis()">{{ 'RESEARCH_DESIGN.HYP_ADD' | translate }}</button>
+</div>
+
+@if (store.design().hypotheses) {
+  <div class="field-group legacy-field">
+    <label class="field-label">{{ 'RESEARCH_DESIGN.FIELD_HYPOTHESES_LEGACY' | translate }}</label>
+    <textarea
+      class="text-input textarea"
+      rows="3"
+      maxlength="2000"
+      [ngModel]="store.design().hypotheses"
+      (ngModelChange)="store.patchDesign({ hypotheses: $event || null })"
+    ></textarea>
+  </div>
+}

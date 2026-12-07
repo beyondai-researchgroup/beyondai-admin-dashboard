@@ -15,18 +15,23 @@ import { GroupsSectionComponent } from '../research-design/groups-section.compon
 import { TasksSectionComponent } from '../research-design/tasks-section.component';
 import { ResearchDesignStore } from '../research-design/research-design-store.service';
 import { VariablesSectionComponent } from '../research-design/variables-section.component';
+import { QuestionSectionComponent } from '../research-design/question-section.component';
+import { SamplingSectionComponent } from '../research-design/sampling-section.component';
+import { ThreatsSectionComponent } from '../research-design/threats-section.component';
 
-type WizardStep = 1 | 2 | 3 | 4 | 5 | 6;
-const STEPS: WizardStep[] = [1, 2, 3, 4, 5, 6];
+type WizardStep = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
+const STEPS: WizardStep[] = [1, 2, 3, 4, 5, 6, 7, 8];
+// The order of the ESI lecture: question and hypotheses, the variables (find the variation, control it), the design (layout and
+// trade-offs), the sample and the groups, the threats the design answers, then the protocol.
 const STEP_KEYS: Record<WizardStep, string> = {
-  1: 'STEP_BASICS', 2: 'STEP_DESIGN', 3: 'STEP_VARIABLES', 4: 'STEP_GROUPS', 5: 'STEP_PROTOCOL', 6: 'STEP_DONE',
+  1: 'STEP_BASICS', 2: 'STEP_QUESTION', 3: 'STEP_VARIABLES', 4: 'STEP_DESIGN', 5: 'STEP_GROUPS', 6: 'STEP_THREATS', 7: 'STEP_PROTOCOL', 8: 'STEP_DONE',
 };
 
 /**
- * Guided setup of a new research (superadmin): basics, study type, variables (skippable), groups,
- * protocol steps, review. The research is created when the first step is confirmed (the protocol and
+ * Guided setup of a new research (superadmin), in the order of the ESI lecture on experiment design: basics, research question and
+ * hypotheses, variables, the design, sample and groups, threats to validity, protocol steps, review. The research is created when the first step is confirmed (the protocol and
  * its questionnaires belong to a research, so it has to exist) but is flagged "not set up yet" until
- * the wizard is finished; an unfinished one can be continued from the Researches list. Steps 2-5
+ * the wizard is finished; an unfinished one can be continued from the Researches list. Steps 2-7
  * reuse the same components as the /design and /protocol pages.
  */
 @Component({
@@ -35,6 +40,7 @@ const STEP_KEYS: Record<WizardStep, string> = {
   imports: [
     ReactiveFormsModule, RouterLink, TranslateModule, ProtocolComponent, DesignTypeSectionComponent,
     VariablesSectionComponent, GroupsSectionComponent, TasksSectionComponent, DesignWarningsComponent, ProtocolFlowComponent,
+    QuestionSectionComponent, SamplingSectionComponent, ThreatsSectionComponent,
   ],
   templateUrl: './study-wizard.component.html',
   styleUrl: './study-wizard.component.scss',
@@ -75,6 +81,8 @@ export class StudyWizardComponent {
       { label: 'FIELD_FACTOR', value: d.factorStructure ? 'FACTOR.' + d.factorStructure : null },
       { label: 'FIELD_CONTROL', value: d.controlCondition ? 'CONTROL.' + d.controlCondition : null },
       { label: 'FIELD_BLINDING', value: d.blinding ? 'BLINDING.' + d.blinding : null },
+      { label: 'NAMED_TITLE', value: d.namedDesign ? 'NAMED.' + d.namedDesign + '.NAME' : null },
+      { label: 'FIELD_SAMPLING', value: d.samplingStrategy ? 'SAMPLING.' + d.samplingStrategy : null },
     ];
   });
 
@@ -112,8 +120,8 @@ export class StudyWizardComponent {
       this.scope.select(id);
       await this.design.load(id);
       await this.studyConfig.load(id);
-      this.step.set((wantedStep >= 2 && wantedStep <= 6 ? wantedStep : 2) as WizardStep);
-      if (this.step() === 6) await this.loadProtocol(id);
+      this.step.set((wantedStep >= 2 && wantedStep <= 8 ? wantedStep : 2) as WizardStep);
+      if (this.step() === 8) await this.loadProtocol(id);
     } catch {
       this.errorKey.set('ERR_LOAD');
     } finally {
@@ -180,7 +188,7 @@ export class StudyWizardComponent {
     }
   }
 
-  /** Steps 2-4: write the design document, then move on. */
+  /** Steps 2-6: write the design document, then move on. */
   async saveAndNext(): Promise<void> {
     if (this.busy()) return;
     this.busy.set(true);
@@ -198,13 +206,13 @@ export class StudyWizardComponent {
     }
   }
 
-  /** Step 3 can be skipped without writing anything. */
-  skipVariables(): void {
+  /** Steps 3 (variables) and 6 (threats) can be skipped without writing anything. */
+  skipStep(): void {
     this.clearError();
-    this.step.set(4);
+    this.step.set((this.step() + 1) as WizardStep);
   }
 
-  /** Step 5 -> 6: refresh what the protocol contains so the review is accurate. */
+  /** Step 7 -> 8: refresh what the protocol contains so the review is accurate. */
   async toReview(): Promise<void> {
     const id = this.researchId();
     // The editor saves on its own after a short pause; make sure the last edit is in before it is read back.
@@ -214,7 +222,7 @@ export class StudyWizardComponent {
       await this.loadProtocol(id);
     }
     this.clearError();
-    this.step.set(6);
+    this.step.set(8);
   }
 
   async finish(): Promise<void> {

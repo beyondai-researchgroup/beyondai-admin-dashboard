@@ -7,7 +7,8 @@ function csvEscape(value) {
 export function toCsv(rows) {
   if (!rows.length) return '';
   const columns = Object.keys(rows[0]);
-  const header = columns.join(',');
+  // The header cells are escaped like any other (a question wording can contain a comma or a quote).
+  const header = columns.map((c) => csvEscape(c)).join(',');
   const lines = rows.map((row) => columns.map((c) => csvEscape(row[c])).join(','));
   return [header, ...lines].join('\n');
 }

@@ -55,7 +55,6 @@
 .zip-lang span { display: flex; flex-direction: column; gap: 2px; }
 .zip-lang small { color: var(--color-muted); font-size: 12.5px; }
 .zip-lang--on { border-color: var(--color-accent); }
-.zip-privacy { margin: 8px 0 0; font-size: 12.5px; line-height: 1.45; color: var(--color-text-secondary); border-left: 3px solid var(--color-accent-dim, var(--color-border)); padding-left: 10px; }
 .zip-progress { margin: 0; font-size: 13px; color: var(--color-accent); }
 .zip-error { margin: 0; font-size: 13px; color: var(--color-error); }
 .zip-actions { display: flex; justify-content: flex-end; gap: 10px; }

@@ -1,3 +1,7 @@
+<p class="field-hint section-hint">{{ 'RESEARCH_DESIGN.DESIGN_HINT' | translate }}</p>
+
+<app-design-guide></app-design-guide>
+
 <div class="design-grid">
   @for (key of fieldKeys; track key) {
     <div class="field-group">
@@ -10,16 +14,58 @@
   }
 </div>
 
-<div class="field-group">
-  <label class="field-label">{{ 'RESEARCH_DESIGN.FIELD_HYPOTHESES' | translate }}</label>
-  <textarea
-    class="text-input textarea"
-    rows="3"
-    maxlength="2000"
-    [ngModel]="store.design().hypotheses"
-    (ngModelChange)="store.patchDesign({ hypotheses: $event || null })"
-  ></textarea>
+<h4 class="sub-title">{{ 'RESEARCH_DESIGN.NAMED_TITLE' | translate }}</h4>
+<p class="field-hint section-hint">{{ 'RESEARCH_DESIGN.NAMED_HINT' | translate }}</p>
+
+<div class="field-group named-field">
+  <app-select [options]="namedOptions()" [value]="store.design().namedDesign ?? ''" (valueChange)="setNamed($event)"></app-select>
 </div>
+
+@if (named(); as d) {
+  <div class="named-card" [attr.data-verdict]="d.verdict">
+    <div class="named-card__head">
+      <h5 class="named-card__title">{{ 'RESEARCH_DESIGN.NAMED.' + d.id + '.NAME' | translate }}</h5>
+      <span class="verdict-badge" [attr.data-verdict]="d.verdict">{{ 'RESEARCH_DESIGN.VERDICT.' + d.verdict | translate }}</span>
+    </div>
+    <p class="named-card__layout">{{ 'RESEARCH_DESIGN.NAMED_LAYOUT' | translate: { sessions: d.sessions, groups: d.groups, objects: d.objects } }}</p>
+
+    <div class="matrix-wrap">
+      <table class="design-matrix">
+        <thead>
+          <tr>
+            <th></th>
+            @for (o of d.objectLabels; track o) { <th>{{ o }}</th> }
+          </tr>
+        </thead>
+        <tbody>
+          @for (row of d.matrix; track r; let r = $index) {
+            <tr>
+              <th>{{ 'RESEARCH_DESIGN.NAMED_SESSION' | translate: { n: r + 1 } }}</th>
+              @for (cell of row; track c; let c = $index) {
+                <td>
+                  @for (item of cell.items; track item) { <span class="matrix-chip">{{ item }}</span> }
+                </td>
+              }
+            </tr>
+          }
+        </tbody>
+      </table>
+    </div>
+    <p class="field-hint">{{ 'RESEARCH_DESIGN.NAMED_LEGEND' | translate }}</p>
+
+    <dl class="named-facts">
+      <dt>{{ 'RESEARCH_DESIGN.NAMED_PROS' | translate }}</dt>
+      <dd>{{ 'RESEARCH_DESIGN.NAMED.' + d.id + '.PROS' | translate }}</dd>
+      <dt>{{ 'RESEARCH_DESIGN.NAMED_CONS' | translate }}</dt>
+      <dd>{{ 'RESEARCH_DESIGN.NAMED.' + d.id + '.CONS' | translate }}</dd>
+      <dt>{{ 'RESEARCH_DESIGN.NAMED_CONFOUNDED' | translate }}</dt>
+      <dd>{{ 'RESEARCH_DESIGN.NAMED.' + d.id + '.CONFOUNDED' | translate }}</dd>
+      <dt>{{ 'RESEARCH_DESIGN.NAMED_WHY' | translate }}</dt>
+      <dd>{{ 'RESEARCH_DESIGN.NAMED.' + d.id + '.WHY' | translate }}</dd>
+    </dl>
+    <button type="button" class="btn-ghost add-btn" (click)="applyLayout()">{{ 'RESEARCH_DESIGN.NAMED_APPLY' | translate }}</button>
+  </div>
+}
 
 <div class="field-group">
   <label class="field-label">{{ 'RESEARCH_DESIGN.FIELD_NOTES' | translate }}</label>

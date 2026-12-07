@@ -7,12 +7,17 @@
 // fires.
 import { getDb } from '../db.mjs';
 import { notifyResearchMembers } from './create.mjs';
+import { reconcileBooking } from '../booking/mirror.mjs';
 
 export const REMINDER_INTERVAL_MS = 60 * 60 * 1000; // 60 minutes
 
 export async function runSessionReminderCheck() {
   const sql = getDb();
   try {
+    // Slots that participants book themselves count too: bring their day and mirror up to date for tomorrow's researches first.
+    const bookingResearches = await sql`SELECT DISTINCT "ResearchId" FROM "BookingSlot" WHERE "SlotDate" = (CURRENT_DATE + INTERVAL '1 day')::date`;
+    for (const r of bookingResearches) await reconcileBooking(sql, r.ResearchId, { force: true }).catch((err) => console.error('[booking] mirror sync failed:', err));
+
     // Every research with at least one scheduled (assigned + timed) participant-session
     // tomorrow.
     const rows = await sql`

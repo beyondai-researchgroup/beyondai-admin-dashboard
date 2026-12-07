@@ -3,9 +3,11 @@
     <h3 class="raw-heading">{{ 'SESSION_SLOTS.HEADING' | translate }}</h3>
     <p class="field-hint">{{ 'SESSION_SLOTS.HINT' | translate }}</p>
   </div>
-  <button type="button" class="btn-primary new-slot-btn" [disabled]="loading() || loadError()" (click)="openCreate()">
-    {{ 'SESSION_SLOTS.NEW' | translate }}
-  </button>
+  @if (canWrite()) {
+    <button type="button" class="btn-primary new-slot-btn" [disabled]="loading() || loadError()" (click)="openCreate()">
+      {{ 'SESSION_SLOTS.NEW' | translate }}
+    </button>
+  }
 </div>
 
 @if (banner(); as b) {
@@ -50,69 +52,117 @@
                 {{ 'SESSION_SLOTS.OPEN_CALENDAR' | translate }}
               </a>
             }
-            <button type="button" class="btn-ghost btn-ghost--small" (click)="openEdit(s)">{{ 'SESSION_SLOTS.EDIT' | translate }}</button>
-            <button type="button" class="btn-ghost btn-ghost--small slot-delete" [disabled]="busySlot() === s.id" (click)="remove(s)">
-              {{ 'SESSION_SLOTS.DELETE' | translate }}
-            </button>
+            @if (s.bookingSlotId) {
+              <a class="btn-ghost btn-ghost--small slot-link" routerLink="/booking" [title]="'SESSION_SLOTS.MANAGED_ON_BOOKING' | translate">
+                {{ 'SESSION_SLOTS.BOOKING_BADGE' | translate }}
+              </a>
+            } @else if (canWrite()) {
+              <button type="button" class="btn-ghost btn-ghost--small" (click)="openEdit(s)">{{ 'SESSION_SLOTS.EDIT' | translate }}</button>
+              <button type="button" class="btn-ghost btn-ghost--small slot-delete" [disabled]="busySlot() === s.id" (click)="remove(s)">
+                {{ 'SESSION_SLOTS.DELETE' | translate }}
+              </button>
+            }
           </div>
         </div>
 
         <div class="slot-audience">
+          @if (s.bookingTitle) { <strong class="slot-booking-title">{{ s.bookingTitle }}</strong> }
           <strong>{{ audienceLabel(s) }}</strong>
           @if (stepLabel(s); as step) {
             <span class="slot-step">{{ 'SESSION_SLOTS.STEP_LABEL' | translate }}: {{ step }}</span>
           }
+          <div class="slot-tag">
+            @if (s.tags.length) {
+              <span [class]="'tag-chip tag-chip--' + tagTone(s.tags[0])">
+                {{ tagLabel(s.tags[0]) }}
+                @if (canWrite()) {
+                  <button type="button" class="tag-chip__remove" [attr.aria-label]="'SESSION_SLOTS.TAG_REMOVE' | translate" [disabled]="busySlot() === s.id" (click)="setTag(s, null)">×</button>
+                }
+              </span>
+            }
+            @if (canWrite()) {
+              <button type="button" class="tag-add" [attr.aria-expanded]="tagPickerFor() === s.id" (click)="toggleTagPicker(s)">
+                {{ (s.tags.length ? 'SESSION_SLOTS.TAG_CHANGE' : 'SESSION_SLOTS.TAG_ADD') | translate }}
+              </button>
+            }
+          </div>
         </div>
 
-        <div class="chip-row">
-          @for (a of s.attendees; track a.guid) {
-            <span class="att-chip" [class.att-chip--noemail]="!a.hasEmail" [title]="a.hasEmail ? '' : ('SESSION_SLOTS.NO_EMAIL' | translate)">
-              {{ a.participantId }}
-              @if (a.groupName && s.audienceType !== 'GROUP') {
-                <span class="att-group">{{ a.groupName }}</span>
+        @if (tagPickerFor() === s.id) {
+          <div class="tag-picker">
+            <div class="tag-picker__options">
+              @for (t of predefinedTags; track t.id) {
+                <button type="button" [class]="'tag-chip tag-chip--' + t.tone + ' tag-picker__option'" [disabled]="busySlot() === s.id" (click)="setTag(s, t.id)">{{ tagText(t) }}</button>
               }
-              <button type="button" class="att-remove" [attr.aria-label]="'SESSION_SLOTS.REMOVE' | translate" [disabled]="busySlot() === s.id" (click)="removeAttendee(s, a.guid)">×</button>
-            </span>
-          }
-        </div>
-
-        <div class="slot-add">
-          <div class="slot-add__select">
-            <app-select
-              [options]="addableOptions(s)"
-              [value]="addPick()[s.id] ?? null"
-              [placeholder]="'SESSION_SLOTS.ADD_PARTICIPANT' | translate"
-              (valueChange)="setAddPick(s, $any($event))"
-            ></app-select>
+            </div>
+            <div class="tag-picker__custom">
+              <input type="text" class="text-input" maxlength="30" [placeholder]="'SESSION_SLOTS.TAG_CUSTOM' | translate" [ngModel]="customTag()" (ngModelChange)="customTag.set($event)" (keydown.enter)="applyCustomTag(s)" />
+              <button type="button" class="btn-ghost btn-ghost--small" [disabled]="!customTagValid() || busySlot() === s.id" (click)="applyCustomTag(s)">{{ 'SESSION_SLOTS.TAG_USE' | translate }}</button>
+            </div>
           </div>
-          <button type="button" class="btn-ghost btn-ghost--small" [disabled]="!addPick()[s.id] || busySlot() === s.id" (click)="addPicked(s)">
-            {{ 'SESSION_SLOTS.ADD' | translate }}
-          </button>
-          @if (canSync(s)) {
-            <button type="button" class="btn-ghost btn-ghost--small" [disabled]="busySlot() === s.id" (click)="syncMembers(s)">
-              {{ (s.audienceType === 'GROUP' ? 'SESSION_SLOTS.SYNC_GROUP' : 'SESSION_SLOTS.SYNC_ALL') | translate }}
+        }
+
+        @if (workSummaryLine(s); as line) {
+          <div class="work-summary">{{ line }}</div>
+        }
+
+        @if (!s.attendees.length) {
+          <p class="att-empty">{{ (s.bookingSlotId ? 'SESSION_SLOTS.NO_ATTENDEES_BOOKING' : isManual(s) ? 'SESSION_SLOTS.NO_ATTENDEES_MANUAL' : 'SESSION_SLOTS.NO_ATTENDEES_GROUP') | translate }}</p>
+        } @else {
+          <div class="table-wrap att-table-wrap">
+            <table class="data-table att-table">
+              <thead>
+                <tr>
+                  <th>{{ 'EXPERIMENTAL_SESSIONS.WORK_COL_PARTICIPANT' | translate }}</th>
+                  <th>{{ 'EXPERIMENTAL_SESSIONS.WORK_COL_STATUS' | translate }}</th>
+                  <th>{{ 'EXPERIMENTAL_SESSIONS.WORK_COL_STARTED' | translate }}</th>
+                  <th>{{ 'SESSION_SLOTS.WORK_COL_DURATION' | translate }}</th>
+                  @if (isManual(s) && canWrite()) { <th></th> }
+                </tr>
+              </thead>
+              <tbody>
+                @for (a of s.attendees; track a.guid) {
+                  <tr>
+                    <td>
+                      <strong>{{ a.participantId }}</strong>
+                      @if (a.code) { <span class="att-muted"> · {{ a.code }}</span> }
+                      @if (a.groupName && s.audienceType !== 'GROUP') { <span class="att-muted"> · {{ a.groupName }}</span> }
+                      @if (!a.hasEmail) { <span class="att-noemail" [title]="'SESSION_SLOTS.NO_EMAIL' | translate">{{ 'SESSION_SLOTS.NO_EMAIL_SHORT' | translate }}</span> }
+                    </td>
+                    <td><span [class]="'work-pill work-pill--' + (a.work?.status ?? 'NOT_OPENED')">{{ workLabelKey(a) | translate }}</span></td>
+                    <td>@if (a.work) { {{ a.work.startedAt | date: 'dd.MM.yyyy. HH:mm' }} } @else { <span class="att-muted">-</span> }</td>
+                    <td>
+                      @if (a.work?.durationMin != null) { {{ 'EXPERIMENTAL_SESSIONS.WORK_DURATION' | translate: { min: a.work!.durationMin } }} } @else { <span class="att-muted">-</span> }
+                    </td>
+                    @if (isManual(s) && canWrite()) {
+                      <td class="att-actions">
+                        <button type="button" class="att-remove" [attr.aria-label]="'SESSION_SLOTS.REMOVE' | translate" [disabled]="busySlot() === s.id" (click)="removeAttendee(s, a.guid)">×</button>
+                      </td>
+                    }
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        }
+
+        @if (isManual(s) && canWrite()) {
+          <div class="slot-add">
+            <div class="slot-add__select">
+              <app-select
+                [options]="addableOptions(s)"
+                [value]="addPick()[s.id] ?? null"
+                [placeholder]="'SESSION_SLOTS.ADD_PARTICIPANT' | translate"
+                (valueChange)="setAddPick(s, $any($event))"
+              ></app-select>
+            </div>
+            <button type="button" class="btn-ghost btn-ghost--small" [disabled]="!addPick()[s.id] || busySlot() === s.id" (click)="addPicked(s)">
+              {{ 'SESSION_SLOTS.ADD' | translate }}
             </button>
-          }
-        </div>
-
-        <div class="slot-notes">
-          <textarea
-            class="text-input slot-notes__text"
-            rows="2"
-            maxlength="4000"
-            [placeholder]="'SESSION_SLOTS.NOTES_PLACEHOLDER' | translate"
-            [ngModel]="noteDraft(s)"
-            (ngModelChange)="setNoteDraft(s, $event)"
-            (blur)="saveNotesIfChanged(s)"
-          ></textarea>
-          <div class="slot-notes__tag">
-            <app-select [options]="tagOptions()" [value]="tagValue(s)" (valueChange)="saveNotes(s, $any($event))"></app-select>
           </div>
-          <button type="button" class="btn-ghost btn-ghost--small" [disabled]="busySlot() === s.id" (click)="saveNotes(s)">
-            {{ 'EXPERIMENTAL_SESSIONS.SAVE_NOTE' | translate }}
-          </button>
-          @if (noteSavedFor() === s.id) { <span class="field-success slot-notes__saved">{{ 'EXPERIMENTAL_SESSIONS.NOTE_SAVED' | translate }}</span> }
-        </div>
+        }
+
+        <app-slot-comments [slotId]="s.id" [comments]="s.comments" (changed)="commentsChanged()"></app-slot-comments>
       </div>
     }
   </div>
@@ -215,11 +265,13 @@
         </div>
       }
 
-      <div class="field-group">
-        <label class="field-label" for="slot-notes">{{ 'EXPERIMENTAL_SESSIONS.NOTES_LABEL' | translate }}</label>
-        <textarea id="slot-notes" class="text-input" rows="2" maxlength="4000" [ngModel]="formNotes()" (ngModelChange)="formNotes.set($event)"></textarea>
-        <span class="field-hint">{{ 'SESSION_SLOTS.NOTES_HINT' | translate }}</span>
-      </div>
+      @if (editingId() === null) {
+        <div class="field-group">
+          <label class="field-label" for="slot-notes">{{ 'SESSION_SLOTS.FIRST_COMMENT_LABEL' | translate }}</label>
+          <textarea id="slot-notes" class="text-input" rows="2" maxlength="2000" [ngModel]="formNotes()" (ngModelChange)="formNotes.set($event)"></textarea>
+          <span class="field-hint">{{ 'SESSION_SLOTS.FIRST_COMMENT_HINT' | translate }}</span>
+        </div>
+      }
 
       @if (formError(); as e) {
         <div class="field-error">

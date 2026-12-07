@@ -1,0 +1,58 @@
+<div class="iv-panel" data-testid="interview-panel">
+  @if (loading()) {
+    <app-loading-spinner></app-loading-spinner>
+  } @else if (loadError() || !doc()) {
+    <p class="field-error">{{ 'PROTOCOL_PROGRESS.INTERVIEW_LOAD_ERROR' | translate }}</p>
+  } @else {
+    <div class="iv-head">
+      <span class="iv-title">{{ stepTitle() }}</span>
+      <span class="iv-state" [class.iv-state--done]="finished" data-testid="interview-state">
+        {{ (finished ? 'PROTOCOL_PROGRESS.INTERVIEW_DONE_STATE' : 'PROTOCOL_PROGRESS.INTERVIEW_DRAFT_STATE') | translate }}
+      </span>
+      <button type="button" class="btn-ghost btn-ghost--small iv-close" data-testid="interview-close" (click)="closed.emit()">{{ 'PROTOCOL_PROGRESS.INTERVIEW_CLOSE' | translate }}</button>
+    </div>
+    <p class="iv-hint">{{ 'PROTOCOL_PROGRESS.INTERVIEW_HIDDEN_HINT' | translate }}</p>
+
+    @if (restored()) {
+      <p class="iv-note" data-testid="interview-restored">{{ 'PROTOCOL_PROGRESS.INTERVIEW_RESTORED' | translate }}</p>
+    }
+
+    @for (it of doc()!.items; track it.itemKey) {
+      @if (it.itemType === 'HEADING') {
+        <h4 class="iv-heading">{{ prompt(it) }}</h4>
+      } @else {
+        <div class="iv-q">
+          <label class="iv-prompt" [attr.for]="'iv-' + it.itemKey">{{ prompt(it) }}</label>
+          <textarea
+            autoGrow
+            class="text-input textarea iv-answer"
+            rows="3"
+            maxlength="20000"
+            [id]="'iv-' + it.itemKey"
+            [attr.data-testid]="'iv-answer'"
+            [placeholder]="'PROTOCOL_PROGRESS.INTERVIEW_ANSWER_PLACEHOLDER' | translate"
+            [ngModel]="answerOf(it.itemKey)"
+            (ngModelChange)="onType(it.itemKey, $event)"
+          ></textarea>
+        </div>
+      }
+    }
+
+    <div class="iv-actions">
+      @if (finished) {
+        <button type="button" class="btn-primary btn-small" data-testid="interview-save" [disabled]="saving()" (click)="save(false)">{{ 'PROTOCOL_PROGRESS.INTERVIEW_SAVE_CHANGES' | translate }}</button>
+      } @else {
+        <button type="button" class="btn-ghost" data-testid="interview-save-draft" [disabled]="saving()" (click)="save(false)">{{ 'PROTOCOL_PROGRESS.INTERVIEW_SAVE_DRAFT' | translate }}</button>
+        <button type="button" class="btn-primary btn-small" data-testid="interview-finish" [disabled]="saving()" (click)="save(true)">{{ 'PROTOCOL_PROGRESS.INTERVIEW_FINISH' | translate }}</button>
+      }
+      @if (saving()) {
+        <span class="iv-saved">{{ 'PROTOCOL_PROGRESS.INTERVIEW_SAVING' | translate }}</span>
+      } @else if (savedAt()) {
+        <span class="iv-saved" data-testid="interview-saved">{{ 'PROTOCOL_PROGRESS.INTERVIEW_SAVED_AT' | translate: { time: time(savedAt()) } }}</span>
+      }
+      @if (errorKey(); as key) {
+        <span class="field-error" data-testid="interview-error">{{ key | translate }}</span>
+      }
+    </div>
+  }
+</div>

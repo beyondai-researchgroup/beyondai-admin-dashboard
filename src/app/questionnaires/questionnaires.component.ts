@@ -7,6 +7,7 @@ import {
   AdminApiService,
   QuestionnaireItem,
   QuestionnaireItemType,
+  QuestionnaireKind,
   QuestionnaireSummary,
 } from '../services/admin-api.service';
 import { ScopeService } from '../services/scope.service';
@@ -51,6 +52,9 @@ export class QuestionnairesComponent {
   readonly items = signal<ItemVm[]>([]);
   readonly responseCount = signal(0);
   readonly usedInSteps = signal(0);
+  /** SURVEY: the participant answers. INTERVIEW: the researcher types the answers in during a conversation. */
+  readonly kind = signal<QuestionnaireKind>('SURVEY');
+  readonly isInterview = computed(() => this.kind() === 'INTERVIEW');
   readonly editorLoading = signal(false);
 
   readonly saving = signal(false);
@@ -59,6 +63,8 @@ export class QuestionnairesComponent {
 
   /** Structure is locked once anybody has answered. */
   readonly locked = computed(() => this.responseCount() > 0);
+  /** The kind decides who answers, so it is fixed once somebody answered or a protocol step uses the questionnaire. */
+  readonly kindLocked = computed(() => this.responseCount() > 0 || this.usedInSteps() > 0);
 
   readonly typeOptions = computed<SelectOption[]>(() => {
     this.lang();
@@ -107,6 +113,7 @@ export class QuestionnairesComponent {
   newQuestionnaire(): void {
     this.titleSr.set('');
     this.titleEn.set('');
+    this.kind.set('SURVEY');
     this.items.set([this.blankItem('LIKERT')]);
     this.responseCount.set(0);
     this.usedInSteps.set(0);
@@ -126,6 +133,7 @@ export class QuestionnairesComponent {
       const q = await this.api.getQuestionnaire(researchId, id);
       this.titleSr.set(q.titleSr);
       this.titleEn.set(q.titleEn);
+      this.kind.set(q.kind ?? 'SURVEY');
       this.responseCount.set(q.responseCount);
       this.usedInSteps.set(q.usedInSteps);
       this.items.set(q.items.map((i) => ({
@@ -158,7 +166,20 @@ export class QuestionnairesComponent {
   }
 
   addItem(): void {
-    this.items.set([...this.items(), this.blankItem('LIKERT')]);
+    this.items.set([...this.items(), this.blankItem(this.isInterview() ? 'TEXT' : 'LIKERT')]);
+    this.saved.set(false);
+  }
+
+  /**
+   * Switches between a questionnaire and an interview. An interview holds only text questions (and section headings), so the
+   * existing questions are turned into text ones and nothing is required (the researcher types in whatever was said).
+   */
+  setKind(kind: QuestionnaireKind): void {
+    if (this.kindLocked() || this.kind() === kind) return;
+    this.kind.set(kind);
+    if (kind === 'INTERVIEW') {
+      this.items.set(this.items().map((i) => (i.itemType === 'HEADING' ? i : { ...this.blankItem('TEXT'), localKey: i.localKey, itemKey: i.itemKey, promptSr: i.promptSr, promptEn: i.promptEn, required: false })));
+    }
     this.saved.set(false);
   }
 
@@ -304,7 +325,7 @@ export class QuestionnairesComponent {
 
   private validate(): string | null {
     if (!this.titleSr().trim() || !this.titleEn().trim()) return 'QUESTIONNAIRES.ERR_TITLE';
-    if (!this.items().length) return 'QUESTIONNAIRES.ERR_NO_ITEMS';
+    if (!this.items().length || (this.isInterview() && !this.items().some((i) => i.itemType === 'TEXT'))) return 'QUESTIONNAIRES.ERR_NO_ITEMS';
     for (const it of this.items()) {
       if (!it.promptSr.trim() || !it.promptEn.trim()) return 'QUESTIONNAIRES.ERR_PROMPT';
       if (it.itemType === 'LIKERT' && !(Number.isInteger(it.scalePoints) && it.scalePoints! >= 2 && it.scalePoints! <= 10)) return 'QUESTIONNAIRES.ERR_SCALE';
@@ -329,6 +350,7 @@ export class QuestionnairesComponent {
     const body = {
       titleSr: this.titleSr().trim(),
       titleEn: this.titleEn().trim(),
+      kind: this.kind(),
       items: this.items().map((i): QuestionnaireItem => ({
         itemKey: i.itemKey,
         itemType: i.itemType,
@@ -339,7 +361,7 @@ export class QuestionnairesComponent {
         scaleLabels: i.itemType === 'LIKERT' && i.scaleLabels ? i.scaleLabels : null,
         subscale: i.itemType === 'LIKERT' && i.subscale?.trim() ? i.subscale.trim() : null,
         reverseScored: i.itemType === 'LIKERT' && i.reverseScored,
-        required: i.required,
+        required: this.isInterview() ? false : i.required,
       })),
     };
 
@@ -363,6 +385,8 @@ export class QuestionnairesComponent {
       this.saved.set(true);
     } else if (r.error === 'ITEM_HAS_ANSWERS' || r.error === 'OPTION_HAS_ANSWERS' || r.error === 'SCALE_LOCKED') {
       this.errorKey.set('QUESTIONNAIRES.ERR_ANSWERED');
+    } else if (r.error === 'KIND_LOCKED') {
+      this.errorKey.set('QUESTIONNAIRES.ERR_KIND_LOCKED');
     } else {
       this.errorKey.set('QUESTIONNAIRES.ERR_SAVE');
     }

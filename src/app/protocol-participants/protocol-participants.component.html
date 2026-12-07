@@ -35,6 +35,9 @@
             {{ 'PROTOCOL_PROGRESS.SEND_STEP_ALL' | translate: { step: titleOf(s.step), count: s.count } }}
           </button>
         }
+        @if (m.labDesign) {
+          <button type="button" class="btn-ghost" data-testid="analysis-export" [disabled]="busy()" (click)="downloadDataset()">{{ 'PROTOCOL_PROGRESS.EXPORT_DATASET' | translate }}</button>
+        }
         @if (canRandomize()) {
           <button type="button" class="btn-ghost" [disabled]="busy()" (click)="previewRandom()">
             {{ 'PROTOCOL_PROGRESS.RANDOMIZE' | translate: { count: withoutGroup().length + withoutTask().length } }}
@@ -177,6 +180,46 @@
       </div>
     }
 
+    @if (hasReview() && reviewCombos(); as rc) {
+      <div class="card assignment-card" data-testid="review-combos">
+        <h3 class="form-heading">{{ 'PROTOCOL_PROGRESS.REVIEW_COMBOS_TITLE' | translate }}</h3>
+        <p class="field-hint">{{ 'PROTOCOL_PROGRESS.REVIEW_COMBOS_HINT' | translate }}</p>
+        <div class="table-wrap">
+          <table class="data-table assignment-table">
+            <thead>
+              <tr>
+                <th>{{ 'PROTOCOL_PROGRESS.COL_PR' | translate }}</th>
+                @for (md of rc.modes; track md.code) { <th class="num">{{ modeLabelOf(md) }}</th> }
+              </tr>
+            </thead>
+            <tbody>
+              @for (r of rc.rows; track r.id) {
+                <tr>
+                  <td><span class="pr-chip">{{ r.label }}</span></td>
+                  @for (n of r.cells; track $index) { <td class="num">{{ n }}</td> }
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+        @if (reviewUnknown()) {
+          <p class="field-hint">{{ 'PROTOCOL_PROGRESS.REVIEW_UNKNOWN_NOTE' | translate: { count: reviewUnknown() } }}</p>
+        }
+      </div>
+    }
+
+    @if (hasReview()) {
+      <div class="filter-row" data-testid="review-filters">
+        <span class="field-label">{{ 'PROTOCOL_PROGRESS.REVIEW_FILTER_PR' | translate }}</span>
+        <app-select class="filter-select" [options]="reviewPrOptions()" [value]="reviewPrFilter()" (valueChange)="reviewPrFilter.set('' + $event)"></app-select>
+        <span class="field-label">{{ 'PROTOCOL_PROGRESS.REVIEW_FILTER_MODE' | translate }}</span>
+        <app-select class="filter-select" [options]="reviewModeOptions()" [value]="reviewModeFilter()" (valueChange)="reviewModeFilter.set('' + $event)"></app-select>
+        @if (reviewPrFilter() || reviewModeFilter()) {
+          <button type="button" class="btn-ghost btn-ghost--small" data-testid="review-clear" (click)="clearReviewFilters()">{{ 'POST_SESSION_RESULTS.CLEAR' | translate }}</button>
+        }
+      </div>
+    }
+
     @if (hasGroups() || hasTasks()) {
       <div class="filter-row">
         @if (hasGroups()) {
@@ -205,7 +248,10 @@
             @if (isCodeReview()) {
               <th>{{ 'PROTOCOL_PROGRESS.COL_PR' | translate }}</th>
             }
-            @for (s of m.steps; track s.id) {
+            @if (hasReview()) {
+              <th class="accent-col">{{ 'PROTOCOL_PROGRESS.COL_REVIEW_ASSIGNED' | translate }}</th>
+            }
+            @for (s of columns(); track s.id) {
               <th class="step-col" [attr.title]="'PROTOCOL.TYPE_' + s.stepType | translate">{{ titleOf(s) }}</th>
             }
             <th></th>
@@ -218,6 +264,9 @@
                 {{ p.participantId }}
                 @if (!p.hasEmail) {
                   <span class="warning-badge" [attr.title]="'PROTOCOL_PROGRESS.NO_EMAIL_HINT' | translate">✉⚠</span>
+                }
+                @if (declined(p)) {
+                  <span class="mail-pill mail-pill--failed" data-testid="declined-pill" [attr.title]="'PROTOCOL_PROGRESS.DECLINED_TITLE' | translate">{{ 'PROTOCOL_PROGRESS.DECLINED_PILL' | translate }}</span>
                 }
                 @if (p.finished) {
                   <span class="done-pill">{{ 'PROTOCOL_PROGRESS.FINISHED' | translate }}</span>
@@ -263,14 +312,31 @@
                   ></app-select>
                 </td>
               }
-              @for (s of m.steps; track s.id) {
+              @if (hasReview()) {
+                <td class="accent-col review-cell" data-testid="review-cell">
+                  @if (p.review?.sessions?.length) {
+                    @for (x of p.review!.sessions!; track x.order) {
+                      <div class="review-line" [attr.data-pr]="x.prConfigId" [attr.data-mode]="x.mode">
+                        <span class="review-n">{{ x.order }}</span>
+                        <span class="pr-chip">{{ x.prLabel ?? '-' }}</span>
+                        <span [class]="'mode-chip mode-chip--' + x.mode">{{ modeLabel(x) }}</span>
+                        @if (x.finished) { <span class="review-done" [attr.title]="'PROTOCOL_PROGRESS.REVIEW_FINISHED' | translate">✓</span> }
+                      </div>
+                    }
+                    @if (p.review!.reason === 'NO_PR') { <span class="field-hint">{{ 'PROTOCOL_PROGRESS.REVIEW_REASON_NO_PR' | translate }}</span> }
+                  } @else {
+                    <span class="review-unknown" [attr.title]="'PROTOCOL_PROGRESS.REVIEW_REASON_' + (p.review?.reason ?? 'NO_MODE') | translate">{{ 'PROTOCOL_PROGRESS.REVIEW_REASON_' + (p.review?.reason ?? 'NO_MODE') | translate }}</span>
+                  }
+                </td>
+              }
+              @for (s of columns(); track s.id) {
                 <td class="cell-col">
                   <span class="cell" [class]="cellClass(p, s.id)" [attr.title]="cellTitle(p, s.id)">{{ cellIcon(p, s.id) }}</span>
                 </td>
               }
               <td class="action-col">
                 @if (!p.started) {
-                  <button type="button" class="btn-ghost btn-ghost--small" [disabled]="busy() || (hasGroups() && p.groupId == null) || (hasTasks() && p.taskId == null) || needsPr(p)" [attr.title]="hasGroups() && p.groupId == null ? ('PROTOCOL_PROGRESS.GROUP_REQUIRED_TITLE' | translate) : ''" (click)="start(p, $event)">{{ 'PROTOCOL_PROGRESS.START' | translate }}</button>
+                  <button type="button" class="btn-ghost btn-ghost--small" [disabled]="busy() || !!p.excluded || (hasGroups() && p.groupId == null) || (hasTasks() && p.taskId == null) || needsPr(p)" [attr.title]="hasGroups() && p.groupId == null ? ('PROTOCOL_PROGRESS.GROUP_REQUIRED_TITLE' | translate) : ''" (click)="start(p, $event)">{{ 'PROTOCOL_PROGRESS.START' | translate }}</button>
                 }
               </td>
             </tr>
@@ -282,6 +348,9 @@
     <div class="legend">
       @for (st of ['COMPLETED', 'SENT', 'SCHEDULED', 'PENDING', 'SKIPPED', 'NOT_REACHED']; track st) {
         <span class="legend-item"><span [class]="'cell cell--' + st">{{ statusIcon($any(st)) }}</span> {{ 'PROTOCOL_PROGRESS.STATUS_' + st | translate }}</span>
+      }
+      @if (hasDeclined()) {
+        <span class="legend-item"><span class="cell cell--DECLINED">✕</span> {{ 'PROTOCOL_PROGRESS.DECLINED_PILL' | translate }}</span>
       }
       @if (hasSheetsStep()) {
         <span class="legend-item"><span class="cell cell--SENT cell--act-STARTED">▸</span> {{ 'PROTOCOL_PROGRESS.ACTIVITY_STARTED' | translate }}</span>

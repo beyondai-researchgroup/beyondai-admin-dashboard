@@ -5,6 +5,7 @@
 
 import crypto from 'node:crypto';
 import { randomizeStratified } from './randomize.mjs';
+import { syncSlotMembership } from '../session-slots/membership.mjs';
 
 export const MAX_ASSIGN = 2000;
 
@@ -35,7 +36,7 @@ export async function planAssignment(sql, researchId, { participantIds = null, s
   if (!hasAssignableDesign(groups, tasks)) return { error: 'NEED_TWO_GROUPS', groups, tasks };
 
   const all = await sql`
-    SELECT p."Guid", p."ParticipantId", p."GroupId", p."ResearchTaskId", p."GroupAssignedBy", p."TaskAssignedBy",
+    SELECT p."Guid", p."ParticipantId", p."GroupId", p."ResearchTaskId", p."GroupAssignedBy", p."TaskAssignedBy", p."ExcludedAt",
            EXISTS (SELECT 1 FROM "ParticipantProtocolStep" pp WHERE pp."ParticipantGuid" = p."Guid") AS "Started"
     FROM "Participant" p WHERE p."ResearchId" = ${researchId}
   `;
@@ -64,6 +65,8 @@ export async function planAssignment(sql, researchId, { participantIds = null, s
   const people = [];
   const existing = { groups: {}, cells: {} };
   for (const p of all) {
+    // An excluded participant is neither placed nor counted: the groups have to stay balanced among the people who take part.
+    if (p.ExcludedAt) continue;
     const v = view(p);
     const inScope = !wanted || wanted.has(p.ParticipantId);
     if (inScope && needs(v, p)) {
@@ -157,5 +160,7 @@ export async function applyAssignment(sql, researchId, plan, { createdBy = null 
       `;
     }
   }
+  // group slots follow the group: whoever just got a group is in its termin (and on its calendar event) right away
+  await syncSlotMembership(sql, researchId, { calendar: true });
   return { runId };
 }

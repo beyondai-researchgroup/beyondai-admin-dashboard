@@ -1,0 +1,106 @@
+@if (loading()) {
+  <app-loading-spinner></app-loading-spinner>
+} @else {
+@if (data(); as d) {
+  <p class="field-hint" data-testid="eeg-usable-hint">{{ 'PARTICIPANT_DETAIL.EEG_USABLE_HINT' | translate: { criterion: criterionText(), trim: d.trimSeconds } }}</p>
+
+  <!-- ===== Baseline ===== -->
+  <section class="eeg-part" data-testid="eeg-baseline">
+    <h4 class="eeg-subheading">{{ 'PARTICIPANT_DETAIL.EEG_BASELINE_HEADING' | translate }}</h4>
+    <p class="field-hint">{{ 'PARTICIPANT_DETAIL.EEG_BASELINE_HINT' | translate }}</p>
+    @if (!d.baseline.phases.length) {
+      <p class="empty-state">{{ 'PARTICIPANT_DETAIL.EEG_NO_BASELINE' | translate }}</p>
+    } @else {
+      @if (!d.baseline.complete) { <p class="field-hint field-hint--locked">{{ 'PARTICIPANT_DETAIL.EEG_BASELINE_INCOMPLETE' | translate }}</p> }
+      <div class="baseline-grid">
+        @for (c of baselineCards(); track c.ph.phase) {
+          <div class="chart-card baseline-card" [attr.data-phase]="c.ph.phase">
+            <div class="chart-card__title">{{ c.label }}</div>
+            <div class="wave-wrap wave-wrap--small">
+              <app-eeg-timeline-chart [series]="c.chart" [xMax]="c.ph.durationSec" [showLegend]="false"></app-eeg-timeline-chart>
+            </div>
+            <dl class="stat-line">
+              <div><dt>{{ 'PARTICIPANT_DETAIL.EEG_COL_USABLE' | translate }}</dt><dd>@if (c.ph.usableShare !== null) { {{ c.ph.usableShare | number: '1.0-0' }}% <small>({{ c.ph.usableSamples }}/{{ c.ph.samples }})</small> } @else { - }</dd></div>
+              @if (d.hasEegQuality) { <div><dt>{{ 'PARTICIPANT_DETAIL.EEG_COL_EEGQ' | translate }}</dt><dd>@if (c.ph.avgEegQuality !== null) { {{ c.ph.avgEegQuality | number: '1.0-0' }}% } @else { - }</dd></div> }
+              <div><dt>CLI</dt><dd>@if (c.ph.cli !== null) { {{ c.ph.cli | number: '1.2-2' }} } @else { - }</dd></div>
+              <div><dt>EI</dt><dd>@if (c.ph.ei !== null) { {{ c.ph.ei | number: '1.2-2' }} } @else { - }</dd></div>
+            </dl>
+          </div>
+        }
+      </div>
+      <div class="band-legend" aria-hidden="true">
+        @for (b of bandLegend(); track b.label) { <span class="band-legend__item"><i [style.background]="b.color"></i>{{ b.label }}</span> }
+      </div>
+    }
+  </section>
+
+  <!-- ===== Session ===== -->
+  <section class="eeg-part" data-testid="eeg-session">
+    <h4 class="eeg-subheading">{{ 'PARTICIPANT_DETAIL.EEG_SESSION_HEADING' | translate }}</h4>
+    @if (d.session; as s) {
+      <p class="field-hint">{{ 'PARTICIPANT_DETAIL.EEG_SESSION_HINT' | translate: { time: mmss(s.durationSec) } }}@if (!s.complete) { {{ 'PARTICIPANT_DETAIL.EEG_SESSION_UNFINISHED' | translate }} }</p>
+      @if (!s.activityLog.available) { <p class="field-hint field-hint--locked" data-testid="eeg-no-log">{{ 'PARTICIPANT_DETAIL.EEG_NO_ACTIVITY_LOG' | translate }}</p> }
+
+      <div class="chart-card">
+        <div class="chart-card__title">{{ 'PARTICIPANT_DETAIL.EEG_WAVES_HEADING' | translate }}</div>
+        <div class="wave-wrap" [style.height.px]="260 + lanes().length * 20">
+          <app-eeg-timeline-chart [series]="sessionBandSeries()" [lanes]="lanes()" [xMax]="s.durationSec" [logY]="true"></app-eeg-timeline-chart>
+        </div>
+      </div>
+
+      <div class="chart-card">
+        <div class="chart-card__title">{{ 'PARTICIPANT_DETAIL.EEG_INDICES_HEADING' | translate }}</div>
+        <div class="wave-wrap" [style.height.px]="260 + lanes().length * 20" data-testid="eeg-indices-chart">
+          <app-eeg-timeline-chart [series]="sessionIndexSeries()" [lanes]="lanes()" [xMax]="s.durationSec" [yLabel]="'CLI'" [rightLabel]="'EI'"></app-eeg-timeline-chart>
+        </div>
+      </div>
+
+      <h5 class="eeg-minor-heading">{{ 'PARTICIPANT_DETAIL.EEG_AVERAGES_HEADING' | translate }}</h5>
+      <p class="field-hint">{{ 'PARTICIPANT_DETAIL.EEG_OVERLAP_NOTE' | translate }}</p>
+      <div class="eeg-table-wrap">
+        <table class="eeg-protocol-table" data-testid="eeg-averages-table">
+          <thead>
+            <tr>
+              <th>{{ 'PARTICIPANT_DETAIL.EEG_COL_ACTIVITY' | translate }}</th>
+              <th>{{ 'PARTICIPANT_DETAIL.EEG_COL_TIME' | translate }}</th>
+              <th>{{ 'PARTICIPANT_DETAIL.EEG_COL_USABLE' | translate }}</th>
+              @if (d.hasEegQuality) { <th>{{ 'PARTICIPANT_DETAIL.EEG_COL_EEGQ' | translate }}</th> }
+              <th>CLI</th>
+              <th>EI</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (r of rows(); track r.key) {
+              <tr [attr.data-segment]="r.key" [class.row-all]="r.key === 'ALL'">
+                <td>@if (r.color) { <i class="swatch" [style.background]="r.color"></i> }{{ r.label }}</td>
+                <td>@if (r.key === 'ALL' || r.totalSec > 0) { {{ mmss(r.totalSec) }}@if (r.intervals > 1) { <small> ({{ r.intervals }}×)</small> } } @else { - }</td>
+                <td>@if (r.stats.usableShare !== null) { {{ r.stats.usableShare | number: '1.0-0' }}% <small>({{ r.stats.usableSamples }}/{{ r.stats.samples }})</small> } @else { - }</td>
+                @if (d.hasEegQuality) { <td>@if (r.stats.avgEegQuality !== null) { {{ r.stats.avgEegQuality | number: '1.0-0' }}% } @else { - }</td> }
+                <td>@if (r.stats.cli !== null) { {{ r.stats.cli | number: '1.2-2' }} } @else { - }</td>
+                <td>@if (r.stats.ei !== null) { {{ r.stats.ei | number: '1.2-2' }} } @else { - }</td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+
+      <div class="eeg-segment-grid">
+        <div class="chart-card chart-card--small">
+          <div class="chart-card__title">{{ 'PARTICIPANT_DETAIL.EEG_CLI' | translate }}</div>
+          <div class="chart-card__canvas-wrap chart-card__canvas-wrap--small"><app-bar-chart [labels]="barLabelList()" [datasets]="cliBar()"></app-bar-chart></div>
+        </div>
+        <div class="chart-card chart-card--small">
+          <div class="chart-card__title">{{ 'PARTICIPANT_DETAIL.EEG_EI' | translate }}</div>
+          <div class="chart-card__canvas-wrap chart-card__canvas-wrap--small"><app-bar-chart [labels]="barLabelList()" [datasets]="eiBar()"></app-bar-chart></div>
+        </div>
+      </div>
+    } @else {
+      <p class="empty-state">{{ 'PARTICIPANT_DETAIL.EEG_NO_SESSION' | translate }}</p>
+    }
+  </section>
+} @else if (failed()) {
+  <p class="field-error">{{ 'COMMON.LOAD_ERROR' | translate }}</p>
+} @else {
+  <p class="field-hint field-hint--locked">{{ 'PARTICIPANT_DETAIL.EEG_FORMAT_MISMATCH_HINT' | translate }}</p>
+}
+}

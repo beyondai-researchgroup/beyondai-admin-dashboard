@@ -1,0 +1,52 @@
+<div class="results-header">
+  <h2>{{ title }}</h2>
+  <button class="btn-ghost" type="button" (click)="export()">{{ 'RESULTS.EXPORT_CSV' | translate }}</button>
+</div>
+
+@if (loading()) {
+  <app-loading-spinner></app-loading-spinner>
+} @else if (error()) {
+  <p class="field-error">{{ 'COMMON.LOAD_ERROR' | translate }}</p>
+} @else {
+  @if (conditions(); as c) {
+    @if (c.conditions.length) {
+      <h3 class="raw-heading">{{ 'RESULTS_TLX.CONDITIONS_HEADING' | translate }}</h3>
+      <p class="field-hint">{{ 'RESULTS_TLX.CONDITIONS_HINT' | translate }}</p>
+      <div class="table-wrap">
+        <table class="data-table" data-testid="tlx-conditions-table">
+          <thead>
+            <tr>
+              <th>{{ 'RESULTS_TLX.SCALE' | translate }}</th>
+              @for (g of c.conditions; track g.code) {
+                <th [attr.data-condition]="g.code">{{ conditionLabel(g) }} <small>(n = {{ g.n }})</small></th>
+              }
+            </tr>
+          </thead>
+          <tbody>
+            @for (d of c.dimensions; track d) {
+              <tr [class.row-total]="d === 'RawTLX' || d === 'WeightedTLX'">
+                <td>{{ dimensionLabel(d) }}</td>
+                @for (g of c.conditions; track g.code) {
+                  <td>@if (g.stats[d].mean !== null) { {{ g.stats[d].mean | number: '1.1-1' }}@if (g.stats[d].sd !== null) { <small> ± {{ g.stats[d].sd | number: '1.1-1' }}</small> } } @else { - }</td>
+                }
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+      <div class="chart-card tlx-chart">
+        <div class="chart-card__title">{{ 'RESULTS_TLX.CHART_TITLE' | translate }}</div>
+        <div class="tlx-chart__wrap"><app-bar-chart [labels]="chartLabels()" [datasets]="chartDatasets()"></app-bar-chart></div>
+      </div>
+    } @else {
+      <app-aggregate-summary [result]="aggregate()" [dimensions]="visibleDimensions()"></app-aggregate-summary>
+    }
+  }
+  <h3 class="raw-heading">{{ 'RESULTS.RAW_HEADING' | translate }}</h3>
+  <app-raw-table
+    [columns]="visibleColumns()"
+    [rows]="displayRows()"
+    [rowActionLabel]="rowActionLabel"
+    (rowAction)="onRowAction($event)"
+  ></app-raw-table>
+}

@@ -43,8 +43,20 @@
           <span class="cal-day-number">{{ day.date.getDate() }}</span>
           <div class="cal-day-entries">
             @for (entry of entriesFor(day); track entry.id) {
-              <div class="cal-chip" cdkDrag [cdkDragData]="entry" (click)="openSession(entry, $event)">
+              <div
+                class="cal-chip"
+                [class.cal-chip--fixed]="hasBooking(entry)"
+                cdkDrag
+                [cdkDragDisabled]="hasBooking(entry)"
+                [cdkDragData]="entry"
+                (click)="openSession(entry, $event)"
+              >
                 <span class="cal-chip__label">{{ entry.label ?? ('CALENDAR.UNTITLED' | translate) }}</span>
+                @if (hasBooking(entry)) {
+                  <span class="cal-chip__booking" [title]="'CALENDAR.BOOKING_HINT' | translate: { booked: entry.bookingBookedCount ?? 0, places: entry.bookingPlaces ?? 0 }">
+                    {{ entry.bookingBookedCount ?? 0 }}/{{ entry.bookingPlaces ?? 0 }}
+                  </span>
+                }
                 <span class="cal-chip__count">{{ entry.participantSessionCount + entry.slotCount }}</span>
               </div>
             }

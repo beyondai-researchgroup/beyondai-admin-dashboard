@@ -58,13 +58,13 @@ function mapItem(r) {
 }
 
 async function loadQuestionnaire(sql, researchId, questionnaireId) {
-  const qs = await sql`SELECT "Id","TitleSr","TitleEn" FROM "Questionnaire" WHERE "Id" = ${questionnaireId} AND "ResearchId" = ${researchId}`;
+  const qs = await sql`SELECT "Id","TitleSr","TitleEn","Kind" FROM "Questionnaire" WHERE "Id" = ${questionnaireId} AND "ResearchId" = ${researchId}`;
   if (!qs.length) return null;
   const items = await sql`
     SELECT "ItemKey","ItemType","PromptSr","PromptEn","Options","ScalePoints","Subscale","ReverseScored"
     FROM "QuestionnaireItem" WHERE "QuestionnaireId" = ${questionnaireId} AND "ItemType" <> 'HEADING' ORDER BY "SortOrder"
   `;
-  return { id: qs[0].Id, titleSr: qs[0].TitleSr, titleEn: qs[0].TitleEn, items: items.map(mapItem) };
+  return { id: qs[0].Id, titleSr: qs[0].TitleSr, titleEn: qs[0].TitleEn, kind: qs[0].Kind, items: items.map(mapItem) };
 }
 
 /** Steps (in protocol order) that use this questionnaire: one questionnaire can be a repeated measure. */
@@ -87,6 +87,7 @@ async function loadResponses(sql, researchId, questionnaireId, stepId) {
     LEFT JOIN "ResearchGroup" g ON g."Id" = p."GroupId"
     WHERE p."ResearchId" = ${researchId} AND r."QuestionnaireId" = ${questionnaireId}
       AND (${stepId}::int IS NULL OR r."StepId" = ${stepId}::int)
+      AND r."IsDraft" = FALSE
     ORDER BY r."SubmittedAt" DESC
   `;
 }
@@ -111,12 +112,19 @@ function subscaleNames(items) {
   return [...new Set(items.filter((i) => i.type === 'LIKERT' && i.subscale).map((i) => i.subscale))];
 }
 
-function aggregateItem(item, rows) {
+/** `withParticipants`: an interview shows each answer next to who gave it (the plain text list drops the participant). */
+function aggregateItem(item, rows, { withParticipants = false } = {}) {
   const base = { itemKey: item.itemKey, type: item.type, promptSr: item.promptSr, promptEn: item.promptEn };
   const answers = rows.map((r) => r.Answers?.[item.itemKey]).filter((a) => a != null);
 
   if (item.type === 'TEXT') {
-    return { ...base, n: answers.length, textAnswers: answers.map((a) => a.value).filter(Boolean) };
+    const out = { ...base, n: answers.length, textAnswers: answers.map((a) => a.value).filter(Boolean) };
+    if (withParticipants) {
+      out.byParticipant = rows
+        .map((r) => ({ participantId: r.ParticipantId, groupName: r.GroupName ?? null, stepId: r.StepId, text: r.Answers?.[item.itemKey]?.value ?? '' }))
+        .filter((x) => x.text);
+    }
+    return out;
   }
   if (item.type === 'NUMBER') {
     const values = answers.map((a) => Number(a.value)).filter(Number.isFinite);
@@ -193,14 +201,20 @@ router.get('/:researchId', async (req, res) => {
   try {
     const sql = getDb();
     const rows = await sql`
-      SELECT q."Id", q."TitleSr", q."TitleEn",
-             (SELECT COUNT(*)::int FROM "QuestionnaireResponse" r WHERE r."QuestionnaireId" = q."Id") AS "ResponseCount"
+      SELECT q."Id", q."TitleSr", q."TitleEn", q."Kind",
+             (SELECT COUNT(*)::int FROM "QuestionnaireResponse" r WHERE r."QuestionnaireId" = q."Id" AND r."IsDraft" = FALSE) AS "ResponseCount"
       FROM "Questionnaire" q
       WHERE q."ResearchId" = ${ids.researchId}
         AND EXISTS (SELECT 1 FROM "ResearchProtocolStep" s WHERE (s."QuestionnaireId" = q."Id" OR s."Config" @> jsonb_build_object('questionnaireByGroup', jsonb_build_array(jsonb_build_object('questionnaireId', q."Id")))))
       ORDER BY q."CreatedAt", q."Id"
     `;
-    res.json({ questionnaires: rows.map((r) => ({ id: r.Id, titleSr: r.TitleSr, titleEn: r.TitleEn, responseCount: r.ResponseCount })) });
+    // The fixed post-session questionnaire (after NASA-TLX) is listed next to the researcher's own: its own page, with PR and mode filters.
+    const ps = (await sql`SELECT COUNT(*)::int AS n FROM "PostSessionResponse" psr JOIN "Participant" p ON p."Guid" = psr."ParticipantGuid" WHERE p."ResearchId" = ${ids.researchId}`)[0]?.n ?? 0;
+    const taskType = (await sql`SELECT "TaskType" FROM "Research" WHERE "Id" = ${ids.researchId}`)[0]?.TaskType;
+    res.json({
+      questionnaires: rows.map((r) => ({ id: r.Id, titleSr: r.TitleSr, titleEn: r.TitleEn, kind: r.Kind, responseCount: r.ResponseCount })),
+      postSession: ps > 0 || taskType === 'PR_REVIEW' ? { responseCount: ps } : null,
+    });
   } catch (err) {
     console.error('[questionnaire-results] list error:', err);
     res.status(500).json({ error: 'Database error' });
@@ -237,17 +251,17 @@ router.get('/:researchId/:questionnaireId', async (req, res) => {
         };
       });
       res.json({
-        questionnaire: { id: questionnaire.id, titleSr: questionnaire.titleSr, titleEn: questionnaire.titleEn },
+        questionnaire: { id: questionnaire.id, titleSr: questionnaire.titleSr, titleEn: questionnaire.titleEn, kind: questionnaire.kind },
         steps,
         totalResponses: rows.length,
         subscales,
-        items: questionnaire.items.map((item) => aggregateItem(item, rows)),
+        items: questionnaire.items.map((item) => aggregateItem(item, rows, { withParticipants: questionnaire.kind === 'INTERVIEW' })),
       });
       return;
     }
 
     res.json({
-      questionnaire: { id: questionnaire.id, titleSr: questionnaire.titleSr, titleEn: questionnaire.titleEn },
+      questionnaire: { id: questionnaire.id, titleSr: questionnaire.titleSr, titleEn: questionnaire.titleEn, kind: questionnaire.kind },
       steps,
       subscales: names,
       items: questionnaire.items.map((i) => ({
@@ -313,5 +327,19 @@ router.get('/:researchId/:questionnaireId/export', async (req, res) => {
     res.status(500).json({ error: 'Database error' });
   }
 });
+
+/** Subscale means of one questionnaire over all its responses (what the Overview shows). Null when it is not of this research. */
+export async function questionnaireSubscaleSummary(sql, researchId, questionnaireId) {
+  const questionnaire = await loadQuestionnaire(sql, researchId, questionnaireId);
+  // An interview has no scores to summarise.
+  if (!questionnaire || questionnaire.kind === 'INTERVIEW') return null;
+  const rows = await loadResponses(sql, researchId, questionnaireId, null);
+  const perParticipant = rows.map((r) => participantSubscaleScores(questionnaire.items, r.Answers));
+  const subscales = subscaleNames(questionnaire.items).map((name) => {
+    const values = perParticipant.map((m) => m.get(name)).filter((v) => v != null);
+    return { name, n: values.length, mean: round(mean(values)), sd: round(sd(values)) };
+  });
+  return { id: questionnaire.id, titleSr: questionnaire.titleSr, titleEn: questionnaire.titleEn, totalResponses: rows.length, subscales };
+}
 
 export default router;

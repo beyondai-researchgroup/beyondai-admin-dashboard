@@ -5,9 +5,11 @@ import { toObservable } from '@angular/core/rxjs-interop';
 import {
   AdminApiService,
   GENERIC_TASK_FILE_TYPES,
+  GENERIC_TASK_SUBMISSION_TYPES,
   GenericTaskAssignableParticipant,
   GenericTaskFileType,
   GenericTaskMeta,
+  GenericTaskSubmissionType,
 } from '../../services/admin-api.service';
 import { ScopeService } from '../../services/scope.service';
 import { TaskFileListComponent } from '../task-file-list/task-file-list.component';
@@ -76,6 +78,12 @@ export class GenericTaskComponent {
   readonly builderTimerMinutes = signal(30);
   readonly builderAllowedFileTypes = signal<GenericTaskFileType[]>([]);
   readonly builderAllowMultipleFiles = signal(false);
+  // What the participant hands in (2026-11): a file (the format selection above), a text answer, a link, or nothing (read and confirm).
+  readonly builderSubmissionType = signal<GenericTaskSubmissionType>('FILE');
+  readonly submissionTypeOptions = computed<SelectOption[]>(() => {
+    this.lang();
+    return GENERIC_TASK_SUBMISSION_TYPES.map((t) => ({ value: t, label: this.t('TASK_CONFIG.GENERIC_TASK_SUBMISSION_' + t) }));
+  });
 
   // --- Assignment table ---
   readonly participants = signal<GenericTaskAssignableParticipant[]>([]);
@@ -157,6 +165,7 @@ export class GenericTaskComponent {
     this.builderTimerMinutes.set(30);
     this.builderAllowedFileTypes.set([]);
     this.builderAllowMultipleFiles.set(false);
+    this.builderSubmissionType.set('FILE');
     this.builderSaveError.set(null);
     this.builderMode.set('create');
   }
@@ -176,6 +185,7 @@ export class GenericTaskComponent {
       this.builderTimerMinutes.set(detail.timerMinutes);
       this.builderAllowedFileTypes.set(detail.allowedFileTypes);
       this.builderAllowMultipleFiles.set(detail.allowMultipleFiles);
+      this.builderSubmissionType.set(detail.submissionType ?? 'FILE');
       this.builderMode.set('edit');
     } catch {
       this.builderSaveError.set('LOAD_FAILED');
@@ -231,6 +241,7 @@ export class GenericTaskComponent {
       timerMinutes,
       allowedFileTypes: this.builderAllowedFileTypes(),
       allowMultipleFiles: this.builderAllowMultipleFiles(),
+      submissionType: this.builderSubmissionType(),
     };
     const result =
       this.builderMode() === 'edit' && taskId != null

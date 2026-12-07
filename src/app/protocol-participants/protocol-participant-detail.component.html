@@ -40,6 +40,13 @@
           }
         </span>
       }
+      @if (t.portal) {
+        <span class="portal-row" data-testid="portal-row">
+          {{ 'PROTOCOL_PROGRESS.PORTAL' | translate }}:
+          <button type="button" class="btn-ghost btn-ghost--small" data-testid="portal-copy" [disabled]="busy()" (click)="copyPortal()">{{ (portalCopied() ? 'PROTOCOL_PROGRESS.COPIED' : 'PROTOCOL_PROGRESS.COPY_LINK') | translate }}</button>
+          <button type="button" class="btn-ghost btn-ghost--small" data-testid="portal-send" [disabled]="busy() || !t.email" (click)="sendPortalAgain()">{{ 'PROTOCOL_PROGRESS.PORTAL_SEND_AGAIN' | translate }}</button>
+        </span>
+      }
       @if (!t.started) {
         <button type="button" class="btn-primary form-submit" [disabled]="busy()" (click)="start()">{{ 'PROTOCOL_PROGRESS.START_PROTOCOL' | translate }}</button>
       }
@@ -49,21 +56,150 @@
       <p [class.field-success]="msg.tone === 'ok'" [class.field-error]="msg.tone === 'error'">{{ msg.key | translate }}</p>
     }
 
+    @if (labMessage(); as lm) {
+      <p class="field-error">{{ lm.key | translate }}@if (labMissing().length) { <strong data-testid="lab-missing"> {{ labMissing().join(', ') }}</strong> }</p>
+    }
+
+    <section class="exclusion-block">
+      @if (t.excluded) {
+        <span class="lab-state lab-state--TOO_SOON">{{ 'PROTOCOL_PROGRESS.EXCLUDED' | translate }}@if (t.exclusionReason) { : {{ exclusionText(t.exclusionReason) }} }</span>
+        <button type="button" class="btn-ghost btn-ghost--small" [disabled]="busy()" (click)="toggleExclusion(false)">{{ 'PROTOCOL_PROGRESS.EXCLUDE_UNDO' | translate }}</button>
+      } @else if (!excludeOpen()) {
+        <button type="button" class="btn-ghost btn-ghost--small danger" (click)="excludeOpen.set(true)">{{ 'PROTOCOL_PROGRESS.EXCLUDE' | translate }}</button>
+      } @else {
+        <div class="exclude-form">
+          <input class="text-input" maxlength="300" [placeholder]="'PROTOCOL_PROGRESS.EXCLUDE_REASON' | translate" [ngModel]="excludeReason()" (ngModelChange)="excludeReason.set($event)" />
+          <button type="button" class="btn-primary btn-small" [disabled]="busy()" (click)="toggleExclusion(true)">{{ 'PROTOCOL_PROGRESS.EXCLUDE' | translate }}</button>
+          <button type="button" class="btn-ghost btn-ghost--small" (click)="excludeOpen.set(false)">{{ 'COMMON.CLOSE' | translate }}</button>
+        </div>
+        <p class="lab-hint">{{ 'PROTOCOL_PROGRESS.EXCLUDE_HINT' | translate }}</p>
+      }
+    </section>
+
     <ol class="timeline">
-      @for (s of t.steps; track s.id; let i = $index) {
+      @for (it of display(); track it.step.id; let i = $index) {
+        @if (it.kind === 'sessions') {
+          @for (s of [it.step]; track s.id) {
+          <li class="tl-step tl-step--sessions" [class]="'tl-step tl-step--sessions tl-step--' + s.status" [class.tl-step--current]="s.id === currentStepId()" data-testid="tl-sessions">
+            <div class="tl-marker" aria-hidden="true">{{ i + 1 }}</div>
+            <div class="tl-body">
+              <button type="button" class="tl-head tl-head--toggle" data-testid="tl-sessions-toggle" [attr.aria-expanded]="labOpen()" (click)="toggleLab()">
+                <span class="tl-title">{{ titleOf(s) }}</span>
+                @if (labScheduled(s); as when) {
+                  <span class="tl-status tl-status--SCHEDULED" data-testid="tl-sessions-scheduled">{{ 'PROTOCOL_PROGRESS.LAB_SCHEDULED' | translate: { time: fmt(when) } }}</span>
+                } @else if (s.status === 'SENT') {
+                  <span class="tl-status tl-status--SENT" data-testid="tl-sessions-running">{{ 'PROTOCOL_PROGRESS.LAB_ITEM_RUNNING' | translate }}</span>
+                } @else {
+                  <span [class]="'tl-status tl-status--' + s.status">{{ 'PROTOCOL_PROGRESS.STATUS_' + s.status | translate }}</span>
+                }
+                @if (t.lab?.subSteps?.length) { <span class="tl-type" data-testid="tl-sessions-count">{{ labProgress(s).done }}/{{ labProgress(s).total }}</span> }
+                <span class="tl-chevron" aria-hidden="true">{{ labOpen() ? '▾' : '▸' }}</span>
+              </button>
+
+              @if (labOpen()) {
+                @if (t.lab?.link; as labLink) {
+                  <div class="lab-link" data-testid="lab-link">
+                    <span class="lab-link-label">{{ 'PROTOCOL_PROGRESS.LAB_LINK' | translate }}</span>
+                    <input class="text-input lab-link-input" readonly [value]="labLink" (focus)="$any($event.target).select()" />
+                    <button type="button" class="btn-ghost btn-ghost--small" data-testid="lab-link-copy" (click)="copyLabLink()">{{ (labLinkCopied() ? 'PROTOCOL_PROGRESS.COPIED' : 'PROTOCOL_PROGRESS.COPY_LINK') | translate }}</button>
+                    <a class="btn-ghost btn-ghost--small" data-testid="lab-link-open" [href]="labLink" target="_blank" rel="noopener">{{ 'PROTOCOL_PROGRESS.LAB_LINK_OPEN' | translate }}</a>
+                  </div>
+                  <p class="lab-hint">{{ 'PROTOCOL_PROGRESS.LAB_LINK_HINT' | translate }}</p>
+                } @else if (t.lab?.linkLocalOnly) {
+                  <p class="lab-hint" data-testid="lab-link-local-only">{{ 'PROTOCOL_PROGRESS.LAB_LINK_LOCAL_ONLY' | translate }}</p>
+                }
+                <ol class="sub-steps" data-testid="lab-substeps">
+                  @for (sub of t.lab?.subSteps ?? []; track $index) {
+                    <li [class]="'sub-step sub-step--' + sub.state" [attr.data-key]="sub.key" [attr.data-state]="sub.state" [attr.data-order]="sub.order ?? null">
+                      <span class="sub-dot" aria-hidden="true">@if (sub.state === 'DONE') { ✓ }</span>
+                      <div class="sub-body">
+                        <div class="sub-head">
+                          <span class="sub-label">@if (sub.order) { {{ 'PROTOCOL_PROGRESS.SESSION_N' | translate: { n: sub.order } }}: }{{ 'PROTOCOL_PROGRESS.SUB_' + sub.key | translate }}</span>
+                          @if (sub.state === 'DONE' && sub.at) { <span class="sub-time">{{ fmt(sub.at) }}</span> }
+                          @if (sub.state === 'ACTIVE') { <span class="sub-now">{{ (labScheduled(stepOfLab()) ? 'PROTOCOL_PROGRESS.SUB_SCHEDULED' : 'PROTOCOL_PROGRESS.SUB_NOW') | translate }}</span> }
+                        </div>
+
+                        @if (sub.key === 'OPEN' && sub.state !== 'DONE') {
+                          @if (sub.unlockAt) { <span class="lab-note">{{ 'PROTOCOL_PROGRESS.LAB_UNLOCKS' | translate: { time: fmt(sub.unlockAt) } }}</span> }
+                          @if (sub.blockedBy === 'PREVIOUS') { <span class="lab-note">{{ 'PROTOCOL_PROGRESS.LAB_STATE_WAITING_PREVIOUS' | translate }}</span> }
+                        }
+                        @if (sub.key === 'SETUP' && sub.phases?.length) {
+                          <span class="lab-note">{{ 'PROTOCOL_PROGRESS.LAB_BASELINE_PHASES' | translate }}:
+                            @for (ph of sub.phases; track ph.phase) {
+                              <span class="lab-phase" [class.lab-phase--done]="!!ph.endedAt" [title]="phaseTitle(ph)">{{ 'PROTOCOL_PROGRESS.LAB_PHASE_' + ph.phase | translate }}@if (ph.typedChars != null) { ({{ ph.typedChars }} {{ 'PROTOCOL_PROGRESS.LAB_TYPED_CHARS' | translate }}) }</span>
+                            }
+                          </span>
+                        }
+                        @if (sub.key === 'RELEASE' && sub.action === 'RELEASE') {
+                          <span class="lab-note lab-note--wait">{{ 'PROTOCOL_PROGRESS.LAB_AWAITING_NOTE' | translate }}</span>
+                        }
+                        @if (sub.key === 'BOOKING' && sub.slotAt) {
+                          <span class="lab-note">{{ 'PROTOCOL_PROGRESS.BOOKED_FOR' | translate }} {{ fmt(sub.slotAt) }}</span>
+                        }
+
+                        <div class="lab-actions">
+                          @if (sub.action === 'OPEN') {
+                            <button type="button" class="btn-primary btn-small" data-testid="lab-open" [disabled]="busy() || !!t.excluded" (click)="openById(sub.sessionId!)">{{ (sub.key === 'INTRO_OPEN' ? 'PROTOCOL_PROGRESS.LAB_OPEN_INTRO' : sub.order === 1 ? 'PROTOCOL_PROGRESS.LAB_OPEN_S1' : 'PROTOCOL_PROGRESS.LAB_OPEN_S2') | translate }}</button>
+                          }
+                          @if (sub.action === 'RELEASE') {
+                            <button type="button" class="btn-primary btn-small" data-testid="lab-release" [disabled]="busy()" (click)="releaseSession(sessionOf(sub)!)">{{ 'PROTOCOL_PROGRESS.LAB_RELEASE' | translate }}</button>
+                          }
+                          @if ((sub.key === 'OPEN' || sub.key === 'INTRO_OPEN') && sub.state === 'DONE' && canTakeBackSub(sub)) {
+                            <button type="button" class="btn-ghost btn-ghost--small danger" data-testid="lab-take-back" [disabled]="busy()" (click)="takeBackById(sub.sessionId!)">{{ 'PROTOCOL_PROGRESS.LAB_TAKE_BACK' | translate }}</button>
+                          }
+                          @if (sub.key === 'INTERVIEW' && sub.stepId != null && t.started) {
+                            <button type="button" class="btn-primary btn-small" data-testid="interview-open" [disabled]="busy()" (click)="toggleInterview(sub.stepId)">{{ (sub.state === 'DONE' ? 'PROTOCOL_PROGRESS.EDIT_INTERVIEW' : sub.draft ? 'PROTOCOL_PROGRESS.CONTINUE_INTERVIEW' : 'PROTOCOL_PROGRESS.FILL_INTERVIEW') | translate }}</button>
+                            @if (sub.state !== 'DONE' && stepOfSub(sub); as ivStep) {
+                              <button type="button" class="btn-ghost btn-ghost--small danger" data-testid="interview-skip" [disabled]="busy()" (click)="skipInterview(ivStep)">{{ 'PROTOCOL_PROGRESS.SKIP_INTERVIEW' | translate }}</button>
+                            }
+                          }
+                          @if (sub.key === 'FINAL' && sub.onSite && sub.state === 'ACTIVE' && stepOfSub(sub)) {
+                            <button type="button" class="btn-primary btn-small" data-testid="open-on-site" [disabled]="busy()" (click)="openOnSite(stepOfSub(sub)!)">{{ 'PROTOCOL_PROGRESS.OPEN_ON_SITE' | translate }}</button>
+                          }
+                        </div>
+                        @if (sub.key === 'POST' && sessionOf(sub); as ls) {
+                          @if (ls.result) {
+                            <app-session-result [result]="ls.result" [finished]="ls.state === 'FINISHED'"></app-session-result>
+                          }
+                        }
+                        @if (sub.key === 'INTERVIEW' && sub.stepId != null && openInterviewId() === sub.stepId) {
+                          <app-interview-panel [researchId]="scope.selectedResearchId()!" [participantId]="participantId" [stepId]="sub.stepId" (changed)="interviewChanged()" (closed)="openInterviewId.set(null)"></app-interview-panel>
+                        }
+                      </div>
+                    </li>
+                  }
+                </ol>
+              }
+
+              @if (t.started && (canSendNow(s) || canResend(s) || canMarkDone(s) || canSkip(s))) {
+                <div class="tl-actions">
+                  @if (canSendNow(s)) {
+                    <button type="button" class="btn-primary btn-small" [disabled]="busy()" (click)="send(s)">{{ 'PROTOCOL_PROGRESS.SEND_NOW' | translate }}</button>
+                  }
+                  @if (canSkip(s)) {
+                    <button type="button" class="btn-ghost btn-ghost--small danger" [disabled]="busy()" (click)="skip(s)">{{ 'PROTOCOL_PROGRESS.SKIP' | translate }}</button>
+                  }
+                </div>
+              }
+            </div>
+          </li>
+          }
+        } @else {
+        @for (s of [it.step]; track s.id) {
         <li class="tl-step" [class]="'tl-step tl-step--' + s.status" [class.tl-step--current]="s.id === currentStepId()">
           <div class="tl-marker" aria-hidden="true">{{ i + 1 }}</div>
           <div class="tl-body">
             <div class="tl-head">
               <span class="tl-title">{{ titleOf(s) }}</span>
-              <span class="tl-type">{{ 'PROTOCOL.TYPE_' + s.stepType | translate }}</span>
-              <span [class]="'tl-status tl-status--' + s.status">{{ 'PROTOCOL_PROGRESS.STATUS_' + s.status | translate }}</span>
+              <span class="tl-type">{{ (s.interview ? 'QUESTIONNAIRES.KIND_INTERVIEW' : 'PROTOCOL.TYPE_' + s.stepType) | translate }}</span>
+              <span [class]="'tl-status tl-status--' + s.status">{{ (s.interview && s.status === 'SENT' ? 'PROTOCOL_PROGRESS.STATUS_SENT_INTERVIEW' : 'PROTOCOL_PROGRESS.STATUS_' + s.status) | translate }}</span>
               @if (s.activity && s.activity !== 'SUBMITTED') { <span class="tl-type">{{ 'PROTOCOL_PROGRESS.ACTIVITY_' + s.activity | translate }}</span> }
             </div>
 
             <div class="tl-times">
-              @if (s.sentAt) { <span>{{ 'PROTOCOL_PROGRESS.SENT_AT' | translate }} {{ fmt(s.sentAt) }}</span> }
+              @if (s.sentAt && !s.interview) { <span>{{ 'PROTOCOL_PROGRESS.SENT_AT' | translate }} {{ fmt(s.sentAt) }}</span> }
               @if (s.startedAt) { <span>{{ 'PROTOCOL_PROGRESS.STARTED_AT' | translate }} {{ fmt(s.startedAt) }}</span> }
+              @if (s.activity === 'BOOKED' && s.activityAt) { <span>{{ 'PROTOCOL_PROGRESS.BOOKED_FOR' | translate }} {{ fmt(s.activityAt) }}</span> }
               @if (s.status === 'SCHEDULED' && s.scheduledFor) { <span>{{ 'PROTOCOL_PROGRESS.SCHEDULED_FOR' | translate }} {{ fmt(s.scheduledFor) }}</span> }
               @if (s.completedAt) {
                 <span>{{ 'PROTOCOL_PROGRESS.COMPLETED_AT' | translate }} {{ fmt(s.completedAt) }}
@@ -71,8 +207,13 @@
                 </span>
               }
               @if (s.status === 'NOT_REACHED' || s.status === 'PENDING') {
-                <span>{{ 'PROTOCOL_PROGRESS.DELIVERY_' + s.delivery | translate }}@if (s.delivery === 'AFTER_DELAY') { ({{ s.delayDays }} {{ 'PROTOCOL_PROGRESS.DAYS' | translate }}) }</span>
+                @if (s.afterReviewSession) {
+                  <span>{{ 'PROTOCOL_PROGRESS.AFTER_SESSION' | translate: { n: s.afterReviewSession } }}</span>
+                } @else {
+                  <span>{{ 'PROTOCOL_PROGRESS.DELIVERY_' + s.delivery | translate }}@if (s.delivery === 'AFTER_DELAY') { ({{ s.delayDays }} {{ 'PROTOCOL_PROGRESS.DAYS' | translate }}) }</span>
+                }
               }
+              @if (s.optional) { <span>{{ 'PROTOCOL_PROGRESS.OPTIONAL_STEP' | translate }}</span> }
             </div>
 
             @if (s.linkUrl) {
@@ -85,15 +226,21 @@
               </div>
             }
 
-            @if (t.started && (canSendNow(s) || canResend(s) || canMarkDone(s) || canSkip(s))) {
+            @if (t.started && (canSendNow(s) || canResend(s) || canMarkDone(s) || canSkip(s) || canOpenOnSite(s) || canFillInterview(s))) {
               <div class="tl-actions">
+                @if (canFillInterview(s)) {
+                  <button type="button" class="btn-primary btn-small" data-testid="interview-open" [disabled]="busy()" (click)="toggleInterview(s.id)">{{ interviewButtonKey(s) | translate }}</button>
+                }
+                @if (canOpenOnSite(s)) {
+                  <button type="button" class="btn-primary btn-small" data-testid="open-on-site" [disabled]="busy()" (click)="openOnSite(s)">{{ 'PROTOCOL_PROGRESS.OPEN_ON_SITE' | translate }}</button>
+                }
                 @if (canSendNow(s)) {
                   <button type="button" class="btn-primary btn-small" [disabled]="busy()" (click)="send(s)">{{ 'PROTOCOL_PROGRESS.SEND_NOW' | translate }}</button>
                 }
                 @if (canResend(s)) {
                   <button type="button" class="btn-ghost btn-ghost--small" [disabled]="busy()" (click)="send(s)">{{ 'PROTOCOL_PROGRESS.RESEND' | translate }}</button>
                 }
-                @if (canMarkDone(s)) {
+                @if (canMarkDone(s) && !s.interview) {
                   <button type="button" class="btn-ghost btn-ghost--small" [disabled]="busy()" (click)="markDone(s)">
                     {{ (isManual(s) ? 'PROTOCOL_PROGRESS.MARK_DONE_MANUAL' : 'PROTOCOL_PROGRESS.MARK_DONE') | translate }}
                   </button>
@@ -103,8 +250,13 @@
                 }
               </div>
             }
+            @if (s.interview && openInterviewId() === s.id) {
+              <app-interview-panel [researchId]="scope.selectedResearchId()!" [participantId]="participantId" [stepId]="s.id" (changed)="interviewChanged()" (closed)="openInterviewId.set(null)"></app-interview-panel>
+            }
           </div>
         </li>
+        }
+        }
       }
     </ol>
   </div>

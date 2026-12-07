@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { getDb } from '../db.mjs';
 import { requireAuth, requireSuperAdmin } from '../auth/middleware.mjs';
 import { resolveResearchScope, ScopeForbiddenError } from '../scope.mjs';
-import { TASK_TYPES } from '../task-config/routes.mjs';
+import { TASK_TYPES, taskTypeFlags } from '../task-config/routes.mjs';
 import { RESEARCHER_ROLES, hasMinRole } from '../roles.mjs';
 import { generateUniqueSlug } from './slug.mjs';
 import { inviteOrAssign, withdrawInviteIfPending } from '../researchers/team-invite.mjs';
@@ -190,11 +190,11 @@ router.post('/', requireSuperAdmin, async (req, res) => {
     const slug = await generateUniqueSlug(sql, name.trim());
     const rows = await sql`
       INSERT INTO "Research" ("Name", "Description", "University", "City", "Country",
-                               "UsesTlx", "TlxCalculateScores", "TlxIncludeWeightings", "UsesPsychTests", "TaskType",
+                               "UsesTlx", "TlxCalculateScores", "TlxIncludeWeightings", "UsesPsychTests", "TaskType", "UsesSheets", "UsesCode",
                                "UsesConsentForm", "TracksParticipants", "ConsentLanguageSr", "ConsentLanguageEn", "Slug", "FlowMode", "ConsentPortalActive", "SetupComplete")
       VALUES (${name.trim()}, ${description ?? null}, ${university ?? null}, ${city ?? null}, ${country ?? null},
               ${effUsesTlx}, ${tlxCalculateScores ?? true}, ${tlxIncludeWeightings ?? true},
-              ${effUsesPsychTests}, ${effectiveTaskType}, ${effUsesConsentForm},
+              ${effUsesPsychTests}, ${effectiveTaskType}, ${taskTypeFlags(effectiveTaskType).usesSheets}, ${taskTypeFlags(effectiveTaskType).usesCode}, ${effUsesConsentForm},
               ${effectiveTracksParticipants}, ${consentLanguageSr ?? true}, ${consentLanguageEn ?? true}, ${slug}, ${effFlowMode}, ${isProtocol}, ${effSetupComplete})
       RETURNING "Id", "Name", "Description", "University", "City", "Country", "CreatedAt", "UsesEeg", "EegDeviceType", "Slug", "FlowMode", "SetupComplete"
     `;
@@ -222,7 +222,7 @@ router.get('/:id', async (req, res) => {
   try {
     const sql = getDb();
     const rows = await sql`
-      SELECT "Id", "Name", "Description", "University", "City", "Country", "CreatedAt", "UsesEeg", "EegDeviceType", "Slug"
+      SELECT "Id", "Name", "Description", "University", "City", "Country", "CreatedAt", "UsesEeg", "EegDeviceType", "Slug", "FlowMode"
       FROM "Research" WHERE "Id" = ${id} LIMIT 1
     `;
     const r = rows[0];
@@ -233,7 +233,7 @@ router.get('/:id', async (req, res) => {
     res.json({
       id: r.Id, name: r.Name, description: r.Description, university: r.University,
       city: r.City, country: r.Country, createdAt: r.CreatedAt,
-      usesEeg: r.UsesEeg, eegDeviceType: r.EegDeviceType, slug: r.Slug,
+      usesEeg: r.UsesEeg, eegDeviceType: r.EegDeviceType, slug: r.Slug, flowMode: r.FlowMode,
     });
   } catch (err) {
     console.error('[researches] get error:', err);

@@ -27,6 +27,7 @@ const MAX_OPTIONS = 20;
 const ITEM_TYPES = ['LIKERT', 'SINGLE_CHOICE', 'MULTI_CHOICE', 'TEXT', 'NUMBER', 'HEADING'];
 const CHOICE_TYPES = ['SINGLE_CHOICE', 'MULTI_CHOICE'];
 const WRITE_ROLES = ['OWNER', 'COLLABORATOR'];
+const KINDS = ['SURVEY', 'INTERVIEW'];
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function scopeGuard(req, res, id) {
@@ -113,11 +114,18 @@ function normalizeItem(raw) {
   return { item };
 }
 
+/**
+ * `kind` is optional in the body: SURVEY (the participant answers) or INTERVIEW (the researcher types the answers in during a
+ * conversation). When it is left out on an update, the stored kind is kept (`kind: null` here), and the items are re-checked
+ * against the effective kind by `checkItemsForKind`.
+ */
 function validateQuestionnaireBody(body) {
   const { titleSr, titleEn, items } = body ?? {};
   if (!isText(titleSr, MAX_TITLE) || !isText(titleEn, MAX_TITLE)) {
     return { error: `titleSr/titleEn are required (up to ${MAX_TITLE} characters)` };
   }
+  const kind = body?.kind == null ? null : body.kind;
+  if (kind !== null && !KINDS.includes(kind)) return { error: 'kind must be SURVEY or INTERVIEW' };
   if (!Array.isArray(items) || items.length === 0 || items.length > MAX_ITEMS) {
     return { error: `items must be a non-empty array (up to ${MAX_ITEMS} entries)` };
   }
@@ -129,7 +137,21 @@ function validateQuestionnaireBody(body) {
   }
   const keys = normalized.filter((i) => i.itemKey).map((i) => i.itemKey);
   if (new Set(keys).size !== keys.length) return { error: 'Duplicate itemKey in payload' };
-  return { titleSr: titleSr.trim(), titleEn: titleEn.trim(), items: normalized };
+  return { titleSr: titleSr.trim(), titleEn: titleEn.trim(), kind, items: normalized };
+}
+
+/**
+ * An interview holds only the researcher's questions (text) and section headings; no answer is required, because the researcher
+ * types in whatever the participant said. Returns an error string or null (and relaxes `required` in place).
+ */
+function checkItemsForKind(kind, items) {
+  if (kind !== 'INTERVIEW') return null;
+  if (!items.some((i) => i.itemType === 'TEXT')) return 'An interview needs at least one question';
+  for (const it of items) {
+    if (it.itemType !== 'TEXT' && it.itemType !== 'HEADING') return 'An interview can only hold text questions and section headings';
+    it.required = false;
+  }
+  return null;
 }
 
 function mapItem(r) {
@@ -149,7 +171,7 @@ function mapItem(r) {
 
 async function loadQuestionnaire(sql, researchId, questionnaireId) {
   const rows = await sql`
-    SELECT "Id","TitleSr","TitleEn","CreatedAt" FROM "Questionnaire"
+    SELECT "Id","TitleSr","TitleEn","Kind","CreatedAt" FROM "Questionnaire"
     WHERE "Id" = ${questionnaireId} AND "ResearchId" = ${researchId} LIMIT 1
   `;
   return rows[0] ?? null;
@@ -180,7 +202,7 @@ router.get('/:researchId', async (req, res) => {
   try {
     const sql = getDb();
     const rows = await sql`
-      SELECT q."Id", q."TitleSr", q."TitleEn", q."CreatedAt",
+      SELECT q."Id", q."TitleSr", q."TitleEn", q."Kind", q."CreatedAt",
              (SELECT COUNT(*)::int FROM "QuestionnaireItem" i WHERE i."QuestionnaireId" = q."Id" AND i."ItemType" <> 'HEADING') AS "ItemCount",
              (SELECT COUNT(*)::int FROM "QuestionnaireResponse" r WHERE r."QuestionnaireId" = q."Id") AS "ResponseCount",
              (SELECT COUNT(*)::int FROM "ResearchProtocolStep" s WHERE (s."QuestionnaireId" = q."Id" OR s."Config" @> jsonb_build_object('questionnaireByGroup', jsonb_build_array(jsonb_build_object('questionnaireId', q."Id"))))) AS "StepCount"
@@ -188,7 +210,7 @@ router.get('/:researchId', async (req, res) => {
     `;
     res.json({
       questionnaires: rows.map((r) => ({
-        id: r.Id, titleSr: r.TitleSr, titleEn: r.TitleEn, createdAt: r.CreatedAt,
+        id: r.Id, titleSr: r.TitleSr, titleEn: r.TitleEn, kind: r.Kind, createdAt: r.CreatedAt,
         itemCount: r.ItemCount, responseCount: r.ResponseCount, usedInSteps: r.StepCount,
       })),
     });
@@ -224,7 +246,7 @@ router.get('/:researchId/:questionnaireId', async (req, res) => {
                OR s."Config" @> jsonb_build_object('questionnaireByGroup', jsonb_build_array(jsonb_build_object('questionnaireId', ${questionnaireId}::int))))) AS "StepCount"
     `;
     res.json({
-      id: q.Id, titleSr: q.TitleSr, titleEn: q.TitleEn, createdAt: q.CreatedAt,
+      id: q.Id, titleSr: q.TitleSr, titleEn: q.TitleEn, kind: q.Kind, createdAt: q.CreatedAt,
       responseCount: counts[0].ResponseCount, usedInSteps: counts[0].StepCount,
       items: items.map(mapItem),
     });
@@ -247,6 +269,12 @@ router.post('/:researchId', async (req, res) => {
     res.status(400).json({ error: v.error });
     return;
   }
+  const kind = v.kind ?? 'SURVEY';
+  const kindError = checkItemsForKind(kind, v.items);
+  if (kindError) {
+    res.status(400).json({ error: kindError });
+    return;
+  }
   try {
     const sql = getDb();
     const research = await sql`SELECT 1 FROM "Research" WHERE "Id" = ${researchId} LIMIT 1`;
@@ -255,7 +283,7 @@ router.post('/:researchId', async (req, res) => {
       return;
     }
     const rows = await sql`
-      INSERT INTO "Questionnaire" ("ResearchId","TitleSr","TitleEn") VALUES (${researchId}, ${v.titleSr}, ${v.titleEn}) RETURNING "Id"
+      INSERT INTO "Questionnaire" ("ResearchId","TitleSr","TitleEn","Kind") VALUES (${researchId}, ${v.titleSr}, ${v.titleEn}, ${kind}) RETURNING "Id"
     `;
     const id = rows[0].Id;
     await insertItems(sql, id, v.items);
@@ -293,6 +321,25 @@ router.put('/:researchId/:questionnaireId', async (req, res) => {
     const existingByKey = new Map(existing.map((e) => [e.ItemKey, e]));
     const responseCount = (await sql`SELECT COUNT(*)::int AS n FROM "QuestionnaireResponse" WHERE "QuestionnaireId" = ${questionnaireId}`)[0].n;
     const locked = responseCount > 0;
+
+    // The kind decides who answers, so it cannot change once somebody answered or a protocol step uses the questionnaire.
+    const kind = v.kind ?? q.Kind;
+    if (kind !== q.Kind) {
+      const inSteps = await sql`
+        SELECT 1 FROM "ResearchProtocolStep" s
+        WHERE s."ResearchId" = ${researchId} AND (s."QuestionnaireId" = ${questionnaireId}
+          OR s."Config" @> jsonb_build_object('questionnaireByGroup', jsonb_build_array(jsonb_build_object('questionnaireId', ${questionnaireId}::int))))
+        LIMIT 1`;
+      if (locked || inSteps.length) {
+        res.status(409).json({ error: 'KIND_LOCKED' });
+        return;
+      }
+    }
+    const kindError = checkItemsForKind(kind, v.items);
+    if (kindError) {
+      res.status(400).json({ error: kindError });
+      return;
+    }
 
     for (const it of v.items) {
       if (it.itemKey && !existingByKey.has(it.itemKey)) {
@@ -332,7 +379,7 @@ router.put('/:researchId/:questionnaireId', async (req, res) => {
       }
     }
 
-    await sql`UPDATE "Questionnaire" SET "TitleSr" = ${v.titleSr}, "TitleEn" = ${v.titleEn} WHERE "Id" = ${questionnaireId}`;
+    await sql`UPDATE "Questionnaire" SET "TitleSr" = ${v.titleSr}, "TitleEn" = ${v.titleEn}, "Kind" = ${kind} WHERE "Id" = ${questionnaireId}`;
     const keptKeys = v.items.filter((i) => i.itemKey).map((i) => i.itemKey);
     await sql`
       DELETE FROM "QuestionnaireItem"
@@ -381,8 +428,8 @@ router.post('/:researchId/:questionnaireId/duplicate', async (req, res) => {
       FROM "QuestionnaireItem" WHERE "QuestionnaireId" = ${questionnaireId} ORDER BY "SortOrder"
     `;
     const copy = await sql`
-      INSERT INTO "Questionnaire" ("ResearchId","TitleSr","TitleEn")
-      VALUES (${researchId}, ${(q.TitleSr + ' (kopija)').slice(0, MAX_TITLE)}, ${(q.TitleEn + ' (copy)').slice(0, MAX_TITLE)}) RETURNING "Id"
+      INSERT INTO "Questionnaire" ("ResearchId","TitleSr","TitleEn","Kind")
+      VALUES (${researchId}, ${(q.TitleSr + ' (kopija)').slice(0, MAX_TITLE)}, ${(q.TitleEn + ' (copy)').slice(0, MAX_TITLE)}, ${q.Kind}) RETURNING "Id"
     `;
     const newId = copy[0].Id;
     await insertItems(sql, newId, items.map((r) => ({

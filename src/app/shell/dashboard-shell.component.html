@@ -1,12 +1,27 @@
-<div class="dashboard-layout">
-  <aside class="dashboard-nav">
+<div class="dashboard-layout" [class.dashboard-layout--nav-hidden]="navHidden()">
+  <button
+    type="button"
+    class="nav-edge-toggle"
+    data-testid="nav-toggle"
+    [attr.aria-expanded]="!navHidden()"
+    [attr.aria-label]="(navHidden() ? 'NAV.SHOW_MENU' : 'NAV.HIDE_MENU') | translate"
+    [attr.title]="(navHidden() ? 'NAV.SHOW_MENU' : 'NAV.HIDE_MENU') | translate"
+    (click)="toggleNav()"
+  >
+    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      @if (navHidden()) { <polyline points="9 6 15 12 9 18"/> } @else { <polyline points="15 6 9 12 15 18"/> }
+    </svg>
+  </button>
+  <aside class="dashboard-nav" [attr.aria-hidden]="navHidden()">
     <nav>
       <a routerLink="/overview" routerLinkActive="active">
         <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>
         {{ 'NAV_OVERVIEW' | translate }}
       </a>
 
-      <div class="nav-group-label">{{ 'NAV.GROUP_SETUP' | translate }}</div>
+      <button type="button" class="nav-group-toggle" [class.open]="openGroup() === 'setup'" [attr.aria-expanded]="openGroup() === 'setup'" [attr.data-group]="'setup'" (click)="toggleGroup('setup')"><span>{{ 'NAV.GROUP_SETUP' | translate }}</span><svg class="nav-chevron" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg></button>
+      @if (openGroup() === 'setup') {
+        <div class="nav-sub">
       @if (isProtocol()) {
         <a routerLink="/design" routerLinkActive="active">
           <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6"/><path d="M10 3v6.2L4.6 18a2 2 0 0 0 1.7 3h11.4a2 2 0 0 0 1.7-3L14 9.2V3"/><path d="M7.5 15h9"/></svg>
@@ -43,8 +58,12 @@
         <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
         {{ 'NAV.CONFIGURATION' | translate }}
       </a>
+        </div>
+      }
 
-      <div class="nav-group-label">{{ 'NAV.GROUP_RUN' | translate }}</div>
+      <button type="button" class="nav-group-toggle" [class.open]="openGroup() === 'run'" [attr.aria-expanded]="openGroup() === 'run'" [attr.data-group]="'run'" (click)="toggleGroup('run')"><span>{{ 'NAV.GROUP_RUN' | translate }}</span><svg class="nav-chevron" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg></button>
+      @if (openGroup() === 'run') {
+        <div class="nav-sub">
       @if (isProtocol()) {
         <a routerLink="/protocol-participants" routerLinkActive="active">
           <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
@@ -64,10 +83,28 @@
           {{ 'NAV.IMPORT' | translate }}
         </a>
       }
+      @if (studyConfigStore.isProtocol() && studyConfigStore.protocolTaskKind() === 'CODE_REVIEW') {
+        <a routerLink="/lab-sessions" routerLinkActive="active">
+          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="14" rx="2"/><line x1="8" y1="22" x2="16" y2="22"/><line x1="12" y1="18" x2="12" y2="22"/><polyline points="6 11 9 8 12 12 15 7 18 10"/></svg>
+          {{ 'NAV.LAB_SESSIONS' | translate }}
+        </a>
+      }
       @if (studyConfigStore.usesSheets()) {
         <a routerLink="/sheets" routerLinkActive="active">
           <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="3" y1="15" x2="21" y2="15"/><line x1="9" y1="3" x2="9" y2="21"/></svg>
           {{ 'NAV.SHEETS' | translate }}
+        </a>
+      }
+      @if (studyConfigStore.isProtocol() && studyConfigStore.hasStep('SLOT_BOOKING')) {
+        <a routerLink="/booking" routerLinkActive="active">
+          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>
+          {{ 'NAV.BOOKING' | translate }}
+        </a>
+      }
+      @if (studyConfigStore.usesCode()) {
+        <a routerLink="/code" routerLinkActive="active">
+          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+          {{ 'NAV.CODE_TASKS' | translate }}
         </a>
       }
       @if (studyConfigStore.tracksParticipants()) {
@@ -76,13 +113,28 @@
           {{ 'NAV.EXPERIMENTAL_SESSIONS' | translate }}
         </a>
       }
+      @if (studyConfigStore.usesEeg() && studyConfigStore.eegDeviceType() === 'Emotiv Insight 5') {
+        <a routerLink="/eeg-live" routerLinkActive="active">
+          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="2 12 6 12 9 4 13 20 16 12 22 12"/></svg>
+          {{ 'NAV.EEG_LIVE' | translate }}
+        </a>
+      }
       <a routerLink="/calendar" routerLinkActive="active">
         <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/><circle cx="8" cy="15" r="1.2" fill="currentColor" stroke="none"/><circle cx="12" cy="15" r="1.2" fill="currentColor" stroke="none"/><circle cx="16" cy="15" r="1.2" fill="currentColor" stroke="none"/></svg>
         {{ 'NAV.CALENDAR' | translate }}
       </a>
+        </div>
+      }
 
       @if (showResultsGroup()) {
-        <div class="nav-group-label">{{ 'NAV.RESULTS' | translate }}</div>
+        <button type="button" class="nav-group-toggle" [class.open]="openGroup() === 'results'" [attr.aria-expanded]="openGroup() === 'results'" [attr.data-group]="'results'" (click)="toggleGroup('results')"><span>{{ 'NAV.RESULTS' | translate }}</span><svg class="nav-chevron" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg></button>
+        @if (openGroup() === 'results') {
+          <div class="nav-sub">
+      @if (showSessionResults()) {
+        <a routerLink="/results/sessions" routerLinkActive="active" data-testid="nav-session-results">
+          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18"/><path d="M9 4v16"/></svg>
+          {{ 'NAV.RESULTS_SESSIONS' | translate }}
+        </a>
       }
       @if (showTlxResults()) {
         <a routerLink="/results/tlx" routerLinkActive="active">
@@ -108,6 +160,12 @@
           {{ 'NAV.RESULTS_R_ANALYSIS' | translate }}
         </a>
       }
+      @if (showReviewTimesResults()) {
+        <a routerLink="/results/review-times" routerLinkActive="active">
+          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5"/><path d="M9 3h6"/></svg>
+          {{ 'NAV.RESULTS_REVIEW_TIMES' | translate }}
+        </a>
+      }
       @if (showGenericTaskResults()) {
         <a routerLink="/results/generic-task" routerLinkActive="active">
           <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3v5h5"/><path d="M6 3h8l5 5v13a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/><path d="M9 13h6M9 17h6"/></svg>
@@ -126,9 +184,14 @@
           {{ 'NAV.RESULTS_DEMOGRAPHIC' | translate }}
         </a>
       }
+          </div>
+        }
+      }
 
       @if (isSuperAdmin()) {
-        <div class="nav-group-label">{{ 'NAV.GROUP_ADMIN' | translate }}</div>
+        <button type="button" class="nav-group-toggle" [class.open]="openGroup() === 'admin'" [attr.aria-expanded]="openGroup() === 'admin'" [attr.data-group]="'admin'" (click)="toggleGroup('admin')"><span>{{ 'NAV.GROUP_ADMIN' | translate }}</span><svg class="nav-chevron" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg></button>
+        @if (openGroup() === 'admin') {
+          <div class="nav-sub">
         <a routerLink="/researches" routerLinkActive="active">
           <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14c0 1.66 4.03 3 9 3s9-1.34 9-3V5"/><path d="M3 12c0 1.66 4.03 3 9 3s9-1.34 9-3"/></svg>
           {{ 'NAV.RESEARCHES' | translate }}
@@ -137,6 +200,9 @@
           <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="2"/><circle cx="12" cy="9" r="2.5"/><path d="M8 17c.5-2 2-3 4-3s3.5 1 4 3"/></svg>
           {{ 'NAV.RESEARCHERS' | translate }}
         </a>
+      
+          </div>
+        }
       }
     </nav>
 

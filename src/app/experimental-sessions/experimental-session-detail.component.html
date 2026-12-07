@@ -11,6 +11,9 @@
       }
     </button>
   </div>
+  @if (blockedByBooking()) {
+    <p class="field-error">{{ 'EXPERIMENTAL_SESSIONS.HAS_BOOKING_SLOTS' | translate }}</p>
+  }
   @if (deleteError()) {
     <p class="field-error">{{ 'COMMON.LOAD_ERROR' | translate }}</p>
   }
@@ -55,7 +58,7 @@
     </form>
   </div>
 
-  <app-session-work [sessionId]="s.id" [refreshKey]="refreshKey()"></app-session-work>
+  <app-session-work [sessionId]="s.id" [refreshKey]="refreshKey()" [outsideSlots]="s.flowMode === 'PROTOCOL'"></app-session-work>
 
   <app-session-checklist [sessionId]="s.id" [refreshKey]="refreshKey()"></app-session-checklist>
 

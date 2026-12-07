@@ -13,14 +13,24 @@
   <app-design-warnings></app-design-warnings>
 
   <div class="card section-card">
-    <h3 class="form-heading">{{ 'RESEARCH_DESIGN.SECTION_DESIGN' | translate }}</h3>
-    <app-design-type-section></app-design-type-section>
+    <h3 class="form-heading">{{ 'RESEARCH_DESIGN.SECTION_QUESTION' | translate }}</h3>
+    <app-question-section></app-question-section>
   </div>
 
   <div class="card section-card">
     <h3 class="form-heading">{{ 'RESEARCH_DESIGN.SECTION_VARIABLES' | translate }}</h3>
     <p class="field-hint section-hint">{{ 'RESEARCH_DESIGN.VAR_HINT' | translate }}</p>
     <app-variables-section></app-variables-section>
+  </div>
+
+  <div class="card section-card">
+    <h3 class="form-heading">{{ 'RESEARCH_DESIGN.SECTION_DESIGN' | translate }}</h3>
+    <app-design-type-section></app-design-type-section>
+  </div>
+
+  <div class="card section-card">
+    <h3 class="form-heading">{{ 'RESEARCH_DESIGN.SECTION_SAMPLING' | translate }}</h3>
+    <app-sampling-section></app-sampling-section>
   </div>
 
   <div class="card section-card">
@@ -31,6 +41,11 @@
   <div class="card section-card">
     <h3 class="form-heading">{{ 'RESEARCH_DESIGN.SECTION_TASKS' | translate }}</h3>
     <app-tasks-section></app-tasks-section>
+  </div>
+
+  <div class="card section-card">
+    <h3 class="form-heading">{{ 'RESEARCH_DESIGN.SECTION_THREATS' | translate }}</h3>
+    <app-threats-section></app-threats-section>
   </div>
 
   <div class="form-actions">

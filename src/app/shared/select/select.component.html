@@ -7,7 +7,7 @@
   </button>
 
   @if (isOpen()) {
-    <div class="app-select__panel" role="listbox">
+    <div class="app-select__panel" role="listbox" [style]="panelStyle()">
       @for (opt of options(); track opt.value) {
         <button
           type="button"

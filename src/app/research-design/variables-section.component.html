@@ -1,3 +1,32 @@
+<button type="button" class="btn-ghost strategy-toggle" (click)="showStrategies.set(!showStrategies())">
+  {{ (showStrategies() ? 'RESEARCH_DESIGN.VAR_STRATEGY_HIDE' : 'RESEARCH_DESIGN.VAR_STRATEGY_SHOW') | translate }}
+</button>
+
+@if (showStrategies()) {
+  <div class="strategy-table-wrap">
+    <table class="strategy-table">
+      <thead>
+        <tr>
+          <th>{{ 'RESEARCH_DESIGN.STRATEGY_COL_KIND' | translate }}</th>
+          <th>{{ 'RESEARCH_DESIGN.STRATEGY_COL_EXAMPLE' | translate }}</th>
+          <th>{{ 'RESEARCH_DESIGN.STRATEGY_COL_STRATEGY' | translate }}</th>
+        </tr>
+      </thead>
+      <tbody>
+        @for (row of strategyRows; track row) {
+          <tr>
+            <td>{{ 'RESEARCH_DESIGN.STRATEGY.' + row + '.KIND' | translate }}</td>
+            <td>{{ 'RESEARCH_DESIGN.STRATEGY.' + row + '.EXAMPLE' | translate }}</td>
+            <td><strong>{{ 'RESEARCH_DESIGN.STRATEGY.' + row + '.STRATEGY' | translate }}</strong></td>
+          </tr>
+        }
+      </tbody>
+    </table>
+    <p class="field-hint strategy-note">{{ 'RESEARCH_DESIGN.STRATEGY_NOTE' | translate }}</p>
+    <p class="field-hint strategy-note">{{ 'RESEARCH_DESIGN.SOURCES_NOTE' | translate }}</p>
+  </div>
+}
+
 @if (!store.variables().length) {
   <div class="empty-state small-empty">{{ 'RESEARCH_DESIGN.VAR_EMPTY' | translate }}</div>
 }
@@ -17,7 +46,7 @@
         </div>
         <div class="field-group role-field">
           <label class="field-label">{{ 'RESEARCH_DESIGN.VAR_ROLE_LABEL' | translate }}</label>
-          <app-select [options]="roleOptions()" [value]="v.role" (valueChange)="onRole(i, $event)"></app-select>
+          <app-select [options]="rolesFor(v.role)" [value]="v.role" (valueChange)="onRole(i, $event)"></app-select>
         </div>
       </div>
 
@@ -49,8 +78,25 @@
         </div>
       }
 
+      @if (v.role === 'DEPENDENT') {
+        <div class="field-group role-field">
+          <label class="field-label">{{ 'RESEARCH_DESIGN.VAR_SCALE_LABEL' | translate }}</label>
+          <app-select [options]="scaleOptions()" [value]="v.scale ?? ''" (valueChange)="onScale(i, $event)"></app-select>
+        </div>
+      }
+
+      @if (v.role === 'CONTROL' || v.role === 'BLOCKING') {
+        <div class="field-group role-field">
+          <label class="field-label">{{ 'RESEARCH_DESIGN.VAR_SOURCE_LABEL' | translate }}</label>
+          <app-select [options]="sourceOptions()" [value]="v.source ?? ''" (valueChange)="onSource(i, $event)"></app-select>
+          @if (v.source) {
+            <span class="field-hint">{{ 'RESEARCH_DESIGN.VAR_SOURCE_HINT.' + v.source | translate }}</span>
+          }
+        </div>
+      }
+
       <div class="field-group">
-        <label class="field-label">{{ 'RESEARCH_DESIGN.VAR_MEASUREMENT' | translate }}</label>
+        <label class="field-label">{{ 'RESEARCH_DESIGN.' + measurementKey(v.role) | translate }}</label>
         <input type="text" class="text-input" maxlength="1000" [ngModel]="v.measurement" (ngModelChange)="store.patchVariable(i, { measurement: $event || null })" />
       </div>
 

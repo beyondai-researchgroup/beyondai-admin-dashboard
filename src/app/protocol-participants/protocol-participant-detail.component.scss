@@ -159,3 +159,126 @@
   color: var(--color-error);
   border-color: var(--color-error);
 }
+
+// Laboratory sessions: one card per review session with its state and the "open" button.
+.lab-block { margin-bottom: 20px; padding: 16px; background: var(--color-bg); border: 1px solid var(--color-border); border-radius: var(--radius-input); }
+.lab-title { margin: 0 0 4px; font-size: 16px; }
+.lab-hint { margin: 0 0 12px; font-size: 13px; color: var(--color-text-secondary); }
+.lab-sessions { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
+.lab-session { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--color-border); border-radius: var(--radius-input); background: var(--color-surface); }
+.lab-session--READY, .lab-session--BASELINE, .lab-session--IN_PROGRESS { border-color: var(--color-accent); }
+.lab-session--FINISHED { opacity: 0.75; }
+.lab-session-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.lab-pr { font-size: 12px; color: var(--color-text-secondary); }
+.lab-state { padding: 2px 8px; font-size: 12px; font-weight: 700; border-radius: 999px; background: var(--color-surface-alt); border: 1px solid var(--color-border); color: var(--color-text-secondary); }
+.lab-state--READY, .lab-state--IN_PROGRESS, .lab-state--BASELINE { color: var(--color-accent); border-color: var(--color-accent); }
+.lab-state--FINISHED { color: var(--color-text-secondary); }
+.lab-note { font-size: 13px; color: var(--color-text-secondary); display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.lab-phase { padding: 1px 6px; font-size: 12px; border-radius: 4px; background: var(--color-surface-alt); border: 1px solid var(--color-border); }
+.lab-phase--done { border-color: var(--color-accent); color: var(--color-accent); }
+.lab-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.exclusion-block { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 16px; }
+.exclude-form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.exclude-form .text-input { min-width: 260px; }
+
+.session-parts {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+}
+.session-part {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--color-text-secondary);
+}
+.part-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 2px solid var(--color-border);
+}
+.session-part--done {
+  color: var(--color-text-primary);
+}
+.session-part--done .part-dot {
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+}
+.session-part--active {
+  color: var(--color-text-primary);
+  font-weight: 600;
+}
+.session-part--active .part-dot {
+  border-color: var(--color-accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-accent) 30%, transparent);
+}
+
+// The one "experimental sessions" item: a header that opens into the detailed course of the laboratory step.
+.tl-head--toggle {
+  width: 100%;
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.tl-chevron { margin-left: auto; color: var(--color-text-secondary); font-size: 14px; }
+.sub-steps {
+  list-style: none;
+  margin: 14px 0 6px;
+  padding: 0 0 0 4px;
+  display: flex;
+  flex-direction: column;
+}
+.sub-step {
+  position: relative;
+  display: flex;
+  gap: 12px;
+  padding-bottom: 12px;
+}
+.sub-step::before {
+  content: '';
+  position: absolute;
+  left: 9px;
+  top: 20px;
+  bottom: -2px;
+  width: 2px;
+  background: var(--color-border);
+}
+.sub-step:last-child::before { display: none; }
+.sub-step--DONE::before { background: var(--color-accent); }
+.sub-dot {
+  position: relative;
+  z-index: 1;
+  flex: 0 0 20px;
+  height: 20px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 700;
+  border: 2px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-on-accent);
+}
+.sub-step--DONE .sub-dot { background: var(--color-accent); border-color: var(--color-accent); }
+.sub-step--ACTIVE .sub-dot { border-color: var(--color-accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-accent) 30%, transparent); }
+.sub-step--WAITING .sub-label { color: var(--color-text-secondary); }
+.sub-body { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.sub-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+.sub-label { font-size: 14px; font-weight: 600; }
+.sub-time { font-size: 12px; color: var(--color-text-secondary); }
+.sub-now { font-size: 11px; font-weight: 700; color: var(--color-accent); text-transform: uppercase; letter-spacing: 0.04em; }
+.portal-row { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+.lab-link { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 4px 0 6px; }
+.lab-link-label { font-size: 13px; font-weight: 600; }
+.lab-link-input { flex: 1 1 320px; min-width: 220px; font-size: 13px; }

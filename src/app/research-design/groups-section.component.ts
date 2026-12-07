@@ -20,6 +20,8 @@ export class GroupsSectionComponent {
   readonly store = inject(ResearchDesignStore);
   /** Unique radio ids so the section can appear more than once in the DOM without clashes. */
   readonly uid = Math.random().toString(36).slice(2, 8);
+  /** The ways of putting people into groups that the lecture calls red flags (the assignment is then not random). */
+  readonly redFlags = ['SELF_SELECTION', 'ARRIVAL', 'RESEARCHER', 'INTACT', 'LISTS'];
 
   setMode(mode: AssignmentMode): void {
     this.store.setAssignmentMode(mode);

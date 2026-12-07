@@ -3,7 +3,7 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { Component, computed, inject, signal } from '@angular/core';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { TranslateModule, TranslateService } from '@ngx-translate/core';
-import { ActivityLogDetail, ActivityLogMeta, AdminApiService, EegBandSeries, EegInterpretation, EegMeta, LinkType, ParticipantOverview, ParticipantOverviewScheduledSession, ParticipantRow, ParticipantSurveyAnswer } from '../services/admin-api.service';
+import { ActivityLogDetail, ActivityLogMeta, AdminApiService, EegBandSeries, EegInterpretation, EegMeta, EegProtocolAnalysis, EegWindow, LinkType, ParticipantOverview, ParticipantOverviewScheduledSession, ParticipantRow, ParticipantSurveyAnswer } from '../services/admin-api.service';
 import { ThemeService } from '../services/theme.service';
 import { BarChartComponent, BarChartDataset } from '../shared/bar-chart/bar-chart.component';
 import { LineChartComponent, LineChartDataset } from '../shared/line-chart/line-chart.component';
@@ -14,6 +14,7 @@ import { COLUMNS as BIGFIVE_COLUMNS } from '../results/results-bigfive.component
 import { AnswerDetailModalComponent, AnswerDetailInstrument } from '../results/answer-detail-modal/answer-detail-modal.component';
 import { PostSessionAnswersModalComponent } from '../results/post-session-answers-modal/post-session-answers-modal.component';
 import { LoadingSpinnerComponent } from '../shared/loading-spinner/loading-spinner.component';
+import { EegSessionViewComponent } from './eeg-session-view/eeg-session-view.component';
 
 const TLX_KEYS = ['MentalDemand', 'PhysicalDemand', 'TemporalDemand', 'Performance', 'Effort', 'Frustration', 'RawTLX', 'WeightedTLX'];
 const TLX_LABEL_KEYS = ['MENTAL', 'PHYSICAL', 'TEMPORAL', 'PERFORMANCE', 'EFFORT', 'FRUSTRATION', 'RAW', 'WEIGHTED'];
@@ -38,7 +39,7 @@ function withoutParticipantIdColumn(columns: TableColumn[]): TableColumn[] {
 @Component({
   selector: 'app-participant-detail',
   standalone: true,
-  imports: [TranslateModule, RouterLink, DatePipe, DecimalPipe, BarChartComponent, LineChartComponent, RawTableComponent, AnswerDetailModalComponent, PostSessionAnswersModalComponent, LoadingSpinnerComponent],
+  imports: [TranslateModule, RouterLink, DatePipe, DecimalPipe, BarChartComponent, LineChartComponent, RawTableComponent, AnswerDetailModalComponent, PostSessionAnswersModalComponent, LoadingSpinnerComponent, EegSessionViewComponent],
   templateUrl: './participant-detail.component.html',
   styleUrl: './participant-detail.component.scss',
 })
@@ -219,6 +220,34 @@ export class ParticipantDetailComponent {
   // matching the backend gate on /interpretation and the upload-time format validation.
   readonly eegIsInsight5 = computed(() => this.eegDeviceType() === 'Emotiv Insight 5');
   readonly eegMeta = signal<EegMeta | null>(null);
+  // Laboratory design (a protocol research): one recording per study session (2 = AI, 3 = Report), each with its own baseline and task.
+  readonly eegIsProtocol = signal(false);
+  readonly eegSessionId = signal(2);
+  readonly eegSessionOptions = [{ id: 2, key: 'PARTICIPANT_DETAIL.EEG_SESSION_AI' }, { id: 3, key: 'PARTICIPANT_DETAIL.EEG_SESSION_REPORT' }, { id: 4, key: 'PARTICIPANT_DETAIL.EEG_SESSION_HYBRID' }];
+  /** The session query for the API: null for the older single recording of a classic research. */
+  private eegSession(): number | null {
+    return this.eegIsProtocol() ? this.eegSessionId() : null;
+  }
+  readonly eegProtocol = computed<EegProtocolAnalysis | null>(() => {
+    const interp = this.eegInterpretation();
+    return interp && interp.recognized ? (interp.protocol ?? null) : null;
+  });
+  /** Baseline phases then the task, one row each, for the protocol analysis table. */
+  readonly eegProtocolRows = computed(() => {
+    const pr = this.eegProtocol();
+    if (!pr) return [] as { key: string; label: string; w: EegWindow; ratio: number | null }[];
+    const rows = pr.phases.map((p) => ({ key: p.phase, label: this.t('PARTICIPANT_DETAIL.EEG_PHASE.' + p.phase), w: p as EegWindow, ratio: pr.ratioToBaseline[p.phase] ?? null }));
+    if (pr.task) rows.push({ key: 'TASK', label: this.t('PARTICIPANT_DETAIL.EEG_PHASE.TASK'), w: pr.task as EegWindow, ratio: null });
+    return rows;
+  });
+
+  async selectEegSession(id: number): Promise<void> {
+    if (this.eegSessionId() === id) return;
+    this.eegSessionId.set(id);
+    this.eegError.set(false);
+    this.eegFormatError.set(false);
+    await this.loadEeg();
+  }
   readonly eegUploading = signal(false);
   readonly eegError = signal(false);
   readonly eegFormatError = signal(false);
@@ -268,6 +297,12 @@ export class ParticipantDetailComponent {
   // Device-reported Cortex contact-quality (0-100%) — shown as plain stat tiles, not a chart:
   // a single scalar per segment (and one whole-recording figure) doesn't warrant a 6th line
   // series, it's a reliability indicator for the derived indices above it.
+  /** Emotiv's EEG Quality averaged over the whole recording; null when the recording has none (older ones). */
+  readonly eegOverallEegQuality = computed(() => {
+    const interp = this.eegInterpretation();
+    return interp?.recognized ? interp.avgEegQuality ?? null : null;
+  });
+
   readonly eegOverallSignalQuality = computed(() => {
     const interp = this.eegInterpretation();
     return interp?.recognized ? interp.avgSignalQuality : null;
@@ -384,6 +419,7 @@ export class ParticipantDetailComponent {
 
       const research = await this.api.getResearch(found.researchId);
       this.usesEeg.set(research.usesEeg);
+      this.eegIsProtocol.set(research.flowMode === 'PROTOCOL');
       this.eegDeviceType.set(research.eegDeviceType);
       if (research.usesEeg) {
         await this.loadEeg();
@@ -490,14 +526,18 @@ export class ParticipantDetailComponent {
     }
   }
 
+  /** Bumped every time the recording is (re)loaded, so the session view reads its own analysis again. */
+  readonly eegReloadKey = signal(0);
+
   private async loadEeg(): Promise<void> {
-    const meta = await this.api.getEegMeta(this.participantId);
+    const meta = await this.api.getEegMeta(this.participantId, this.eegSession());
     this.eegMeta.set(meta);
+    this.eegReloadKey.update((n) => n + 1);
     // Skip the interpretation call entirely for a non-recognized device — there's nothing for
     // the backend to parse, and this keeps the "other device = upload/download only" behavior
     // from making a request whose answer is always {recognized: false}.
     if (meta.exists && this.eegIsInsight5()) {
-      this.eegInterpretation.set(await this.api.getEegInterpretation(this.participantId));
+      this.eegInterpretation.set(await this.api.getEegInterpretation(this.participantId, this.eegSession()));
     } else {
       this.eegInterpretation.set(null);
     }
@@ -508,6 +548,7 @@ export class ParticipantDetailComponent {
       case 'Uvod': return this.t('PARTICIPANT_DETAIL.EEG_SEGMENT_LABEL.INTRO');
       case 'AI': return this.t('PARTICIPANT_DETAIL.EEG_SEGMENT_LABEL.AI');
       case 'Report': return this.t('PARTICIPANT_DETAIL.EEG_SEGMENT_LABEL.REPORT');
+      case 'Hybrid': return this.t('PARTICIPANT_DETAIL.EEG_SEGMENT_LABEL.HYBRID');
       default: return label;
     }
   }
@@ -521,7 +562,7 @@ export class ParticipantDetailComponent {
     this.eegError.set(false);
     this.eegFormatError.set(false);
     try {
-      await this.api.uploadEeg(this.participantId, file);
+      await this.api.uploadEeg(this.participantId, file, this.eegSession());
       await this.loadEeg();
     } catch (err) {
       // The backend rejects a mismatched CSV for the recognized device with a distinct error
@@ -539,7 +580,7 @@ export class ParticipantDetailComponent {
   }
 
   downloadEeg(): void {
-    this.api.downloadEeg(this.participantId).catch(() => this.eegError.set(true));
+    this.api.downloadEeg(this.participantId, this.eegSession()).catch(() => this.eegError.set(true));
   }
 
   private sessionLabel(sessionId: unknown): string {

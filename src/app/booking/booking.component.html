@@ -1,0 +1,298 @@
+<div class="page-header page-header--row">
+  <div>
+    <h2>{{ 'BOOKING_ADMIN.TITLE' | translate }}</h2>
+    <p>{{ 'BOOKING_ADMIN.HINT' | translate }}</p>
+  </div>
+  @if (currentStep()) {
+    <button type="button" class="btn-primary new-btn" (click)="openCreate()">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+      {{ 'BOOKING_ADMIN.NEW' | translate }}
+    </button>
+  }
+</div>
+
+@if (loading()) {
+  <app-loading-spinner></app-loading-spinner>
+} @else if (error()) {
+  <p class="field-error">{{ 'COMMON.LOAD_ERROR' | translate }}</p>
+} @else if (!steps().length) {
+  <div class="empty-state">
+    {{ 'BOOKING_ADMIN.NO_STEP' | translate }}
+    <a routerLink="/protocol">{{ 'BOOKING_ADMIN.GO_PROTOCOL' | translate }}</a>
+  </div>
+} @else {
+  @if (steps().length > 1) {
+    <div class="field-group step-picker">
+      <label class="field-label">{{ 'BOOKING_ADMIN.STEP' | translate }}</label>
+      <app-select [options]="stepOptions()" [value]="stepId()" (valueChange)="selectStep($event)"></app-select>
+    </div>
+  }
+
+  @if (currentStep(); as step) {
+    <section class="info-card">
+      <div class="info-line">
+        <span class="info-pill">{{ 'PROTOCOL.BOOKING_DIST_' + (step.config.distribution ?? 'PERSONAL') | translate }}</span>
+        <span class="info-text">
+          @if (step.config.allowCancel === false) {
+            {{ 'BOOKING_ADMIN.CANCEL_OFF' | translate }}
+          } @else {
+            {{ 'BOOKING_ADMIN.CANCEL_UNTIL' | translate: { hours: step.config.cancelDeadlineHours ?? 24 } }}
+          }
+        </span>
+        <a class="info-link" routerLink="/protocol">{{ 'BOOKING_ADMIN.EDIT_IN_PROTOCOL' | translate }}</a>
+      </div>
+
+      <div class="shared">
+        <p class="shared-title">{{ (step.config.distribution === 'SHARED' ? 'BOOKING_ADMIN.SHARED_TITLE' : 'BOOKING_ADMIN.SHARED_TITLE_OPTIONAL') | translate }}</p>
+        <p class="hint">{{ 'BOOKING_ADMIN.SHARED_HINT' | translate }}</p>
+        @if (sharedUrl(); as url) {
+          <div class="shared-row">
+            <input type="text" class="text-input shared-input" readonly [value]="url" (focus)="$any($event.target).select()" [attr.aria-label]="'BOOKING_ADMIN.SHARED_TITLE' | translate" />
+            <button type="button" class="btn-ghost btn-ghost--small" (click)="copySharedLink()">{{ (copied() ? 'BOOKING_ADMIN.COPIED' : 'BOOKING_ADMIN.COPY') | translate }}</button>
+            @if (confirmRegenerate()) {
+              <button type="button" class="btn-ghost btn-ghost--small btn-ghost--danger" (click)="regenerateSharedLink()">{{ 'BOOKING_ADMIN.REGENERATE_YES' | translate }}</button>
+              <button type="button" class="btn-ghost btn-ghost--small" (click)="confirmRegenerate.set(false)">{{ 'BOOKING_ADMIN.CANCEL_BTN' | translate }}</button>
+            } @else {
+              <button type="button" class="btn-ghost btn-ghost--small" (click)="confirmRegenerate.set(true)">{{ 'BOOKING_ADMIN.REGENERATE' | translate }}</button>
+            }
+          </div>
+          @if (confirmRegenerate()) {
+            <p class="hint hint--warn">{{ 'BOOKING_ADMIN.REGENERATE_HINT' | translate }}</p>
+          }
+        } @else {
+          <button type="button" class="btn-ghost btn-ghost--small" (click)="copySharedLink()">{{ (copied() ? 'BOOKING_ADMIN.COPIED' : 'BOOKING_ADMIN.SHOW_LINK') | translate }}</button>
+        }
+      </div>
+    </section>
+
+    <div class="stats">
+      <div class="stat"><span class="stat-num">{{ totals().slots }}</span><span class="stat-label">{{ 'BOOKING_ADMIN.STAT_SLOTS' | translate }}</span></div>
+      <div class="stat"><span class="stat-num">{{ totals().booked }}<span class="stat-of"> / {{ totals().places }}</span></span><span class="stat-label">{{ 'BOOKING_ADMIN.STAT_PLACES' | translate }}</span></div>
+      <label class="toggle-switch show-past">
+        <input type="checkbox" [checked]="showPast()" (change)="showPast.set($any($event.target).checked)" />
+        <span class="toggle-track"></span>
+        <span class="toggle-label">{{ 'BOOKING_ADMIN.SHOW_PAST' | translate }}</span>
+      </label>
+    </div>
+
+    @if (resultNote(); as note) {
+      <p class="note" role="status">{{ note }}</p>
+    }
+    @if (actionError(); as e) {
+      <p class="field-error" role="alert">{{ e | translate }}</p>
+    }
+
+    @if (!days().length) {
+      <div class="empty-state">{{ 'BOOKING_ADMIN.EMPTY' | translate }}</div>
+    } @else {
+      @for (d of days(); track d.date) {
+        <section class="day">
+          <h3 class="day-title">
+            {{ fmtDate(d.date) }}
+            @if (d.sessionId) {
+              <a class="day-session-link" [routerLink]="['/experimental-sessions', d.sessionId]">{{ 'BOOKING_ADMIN.OPEN_SESSION' | translate }}</a>
+            }
+          </h3>
+          <ul class="slots">
+            @for (s of d.slots; track s.id) {
+              <li class="slot" [class.slot--closed]="!s.active" [class.slot--past]="s.past">
+                <div class="slot-main">
+                  <span class="slot-time">{{ s.startTime }} – {{ endTime(s) }}</span>
+                  @if (s.title) { <span class="slot-title">{{ s.title }}</span> }
+                  <span class="slot-kind">{{ s.kind === 'ONLINE' ? ('BOOKING_ADMIN.KIND_ONLINE' | translate) : (s.location || ('BOOKING_ADMIN.KIND_IN_PERSON' | translate)) }}</span>
+                  <span class="badge" [class.badge--full]="s.bookedCount >= s.capacity">
+                    {{ s.capacity === 1 ? ('BOOKING_ADMIN.INDIVIDUAL' | translate) : ('BOOKING_ADMIN.GROUP' | translate) }}
+                    · {{ s.bookedCount }}/{{ s.capacity }}
+                  </span>
+                  @if (s.groupName) { <span class="badge badge--filter">{{ s.groupName }}</span> }
+                  @if (s.taskName) { <span class="badge badge--filter">{{ s.taskName }}</span> }
+                  @if (!s.active) { <span class="badge badge--muted">{{ 'BOOKING_ADMIN.CLOSED' | translate }}</span> }
+                  @if (s.past) { <span class="badge badge--muted">{{ 'BOOKING_ADMIN.PAST' | translate }}</span> }
+                </div>
+
+                @if (s.reservations.length) {
+                  <ul class="people">
+                    @for (r of s.reservations; track r.id) {
+                      <li>
+                        <span class="person">
+                          <strong>{{ r.participantCode || r.participantId }}</strong>
+                          @if (r.participantCode) { <span class="muted">({{ r.participantId }})</span> }
+                          @if (r.email) { <span class="muted">{{ r.email }}</span> }
+                          @if (r.groupName) { <span class="badge badge--filter">{{ r.groupName }}</span> }
+                        </span>
+                        @if (confirmCancelId() === r.id) {
+                          <span class="confirm-inline">
+                            <button type="button" class="btn-ghost btn-ghost--small btn-ghost--danger" (click)="cancelReservation(r.id)">{{ 'BOOKING_ADMIN.CANCEL_BOOKING_YES' | translate }}</button>
+                            <button type="button" class="btn-ghost btn-ghost--small" (click)="confirmCancelId.set(null)">{{ 'BOOKING_ADMIN.CANCEL_BTN' | translate }}</button>
+                          </span>
+                        } @else {
+                          <button type="button" class="btn-ghost btn-ghost--small" (click)="confirmCancelId.set(r.id)">{{ 'BOOKING_ADMIN.CANCEL_BOOKING' | translate }}</button>
+                        }
+                      </li>
+                    }
+                  </ul>
+                }
+
+                <div class="slot-actions">
+                  <button type="button" class="btn-ghost btn-ghost--small" (click)="openEdit(s)">{{ 'BOOKING_ADMIN.EDIT' | translate }}</button>
+                  <button type="button" class="btn-ghost btn-ghost--small" (click)="toggleActive(s)">{{ (s.active ? 'BOOKING_ADMIN.CLOSE' : 'BOOKING_ADMIN.OPEN') | translate }}</button>
+                  @if (confirmDeleteId() === s.id) {
+                    <button type="button" class="btn-ghost btn-ghost--small btn-ghost--danger" (click)="deleteSlot(s)">{{ 'BOOKING_ADMIN.DELETE_YES' | translate }}</button>
+                    <button type="button" class="btn-ghost btn-ghost--small" (click)="confirmDeleteId.set(null)">{{ 'BOOKING_ADMIN.CANCEL_BTN' | translate }}</button>
+                  } @else {
+                    <button type="button" class="btn-ghost btn-ghost--small btn-ghost--danger" [disabled]="s.bookedCount > 0" [attr.title]="s.bookedCount > 0 ? ('BOOKING_ADMIN.DELETE_BLOCKED' | translate) : null" (click)="confirmDeleteId.set(s.id)">{{ 'BOOKING_ADMIN.DELETE' | translate }}</button>
+                  }
+                </div>
+              </li>
+            }
+          </ul>
+        </section>
+      }
+    }
+  }
+}
+
+@if (dialog(); as mode) {
+  <div class="modal-backdrop" (click)="closeDialog()">
+    <div class="modal" role="dialog" aria-modal="true" [attr.aria-label]="(mode === 'create' ? 'BOOKING_ADMIN.NEW' : 'BOOKING_ADMIN.EDIT_TITLE') | translate" (click)="$event.stopPropagation()">
+      <button class="modal-close" type="button" (click)="closeDialog()" [attr.aria-label]="'COMMON.CLOSE' | translate">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+      <h3 class="modal-title">{{ (mode === 'create' ? 'BOOKING_ADMIN.NEW' : 'BOOKING_ADMIN.EDIT_TITLE') | translate }}</h3>
+
+      @if (mode === 'create') {
+        <div class="segmented-control seg" role="group">
+          <input type="radio" name="mode" id="mode-1" [checked]="form().mode === 'range'" (change)="set({ mode: 'range' })" /><label for="mode-1">{{ 'BOOKING_ADMIN.MODE_RANGE' | translate }}</label>
+          <input type="radio" name="mode" id="mode-2" [checked]="form().mode === 'single'" (change)="set({ mode: 'single' })" /><label for="mode-2">{{ 'BOOKING_ADMIN.MODE_SINGLE' | translate }}</label>
+        </div>
+      }
+
+      <div class="field-group">
+        <label class="field-label" for="bk-title">{{ 'BOOKING_ADMIN.TITLE_LABEL' | translate }} *</label>
+        <input id="bk-title" type="text" class="text-input" maxlength="150" [placeholder]="'BOOKING_ADMIN.TITLE_PLACEHOLDER' | translate" [ngModel]="form().title" (ngModelChange)="set({ title: $event })" />
+        <span class="field-hint">{{ 'BOOKING_ADMIN.TITLE_HINT' | translate }}</span>
+      </div>
+
+      @if (mode === 'create' && form().mode === 'range') {
+        <div class="field-group">
+          <label class="field-label">{{ 'BOOKING_ADMIN.DATES' | translate }}</label>
+          <div class="date-add">
+            <input type="date" class="text-input" [ngModel]="dateDraft()" (ngModelChange)="dateDraft.set($event)" (keydown.enter)="addDate(); $event.preventDefault()" />
+            <button type="button" class="btn-ghost btn-ghost--small" [disabled]="!dateDraft()" (click)="addDate()">{{ 'BOOKING_ADMIN.ADD_DATE' | translate }}</button>
+          </div>
+          @if (form().dates.length) {
+            <div class="chips">
+              @for (d of form().dates; track d) {
+                <span class="chip">{{ d }}<button type="button" class="chip-x" (click)="removeDate(d)" [attr.aria-label]="'BOOKING_ADMIN.DELETE_ICON' | translate">×</button></span>
+              }
+            </div>
+          }
+        </div>
+        <div class="field-row">
+          <div class="field-group">
+            <label class="field-label">{{ 'BOOKING_ADMIN.FROM' | translate }}</label>
+            <input type="time" class="text-input" [ngModel]="form().from" (ngModelChange)="set({ from: $event })" />
+          </div>
+          <div class="field-group">
+            <label class="field-label">{{ 'BOOKING_ADMIN.TO' | translate }}</label>
+            <input type="time" class="text-input" [ngModel]="form().to" (ngModelChange)="set({ to: $event })" />
+          </div>
+        </div>
+      } @else {
+        <div class="field-row">
+          <div class="field-group">
+            <label class="field-label">{{ 'BOOKING_ADMIN.DATE' | translate }}</label>
+            <input type="date" class="text-input" [ngModel]="form().date" (ngModelChange)="set({ date: $event })" />
+          </div>
+          <div class="field-group">
+            <label class="field-label">{{ 'BOOKING_ADMIN.START' | translate }}</label>
+            <input type="time" class="text-input" [ngModel]="form().startTime" (ngModelChange)="set({ startTime: $event })" />
+          </div>
+        </div>
+      }
+
+      <div class="field-row">
+        <div class="field-group">
+          <label class="field-label">{{ 'BOOKING_ADMIN.DURATION' | translate }}</label>
+          <input type="number" class="text-input" min="5" max="480" [ngModel]="form().durationMinutes" (ngModelChange)="set({ durationMinutes: num($event, 60) })" />
+        </div>
+        @if (mode === 'create' && form().mode === 'range') {
+          <div class="field-group">
+            <label class="field-label">{{ 'BOOKING_ADMIN.GAP' | translate }}</label>
+            <input type="number" class="text-input" min="0" max="240" [ngModel]="form().gapMinutes" (ngModelChange)="set({ gapMinutes: num($event, 0) })" />
+          </div>
+        }
+      </div>
+
+      @if (mode === 'create' && form().mode === 'range') {
+        <p class="preview" [class.preview--bad]="previewCount() === 0">
+          @if (!effectiveDates().length) {
+            {{ 'BOOKING_ADMIN.PREVIEW_NO_DAYS' | translate }}
+          } @else {
+            {{ 'BOOKING_ADMIN.PREVIEW' | translate: { n: previewCount() } }}
+          }
+          @if (previewTimes()) { <span class="preview-times">{{ previewTimes() }}</span> }
+        </p>
+      }
+
+      <div class="field-group">
+        <label class="field-label">{{ 'BOOKING_ADMIN.WHO' | translate }}</label>
+        <div class="segmented-control seg" role="group">
+          <input type="radio" name="aud" id="aud-3" [checked]="form().audience === 'individual'" (change)="set({ audience: 'individual' })" /><label for="aud-3">{{ 'BOOKING_ADMIN.INDIVIDUAL' | translate }}</label>
+          <input type="radio" name="aud" id="aud-4" [checked]="form().audience === 'group'" (change)="set({ audience: 'group' })" /><label for="aud-4">{{ 'BOOKING_ADMIN.GROUP' | translate }}</label>
+        </div>
+        @if (form().audience === 'group') {
+          <label class="field-label sub">{{ 'BOOKING_ADMIN.CAPACITY' | translate }}</label>
+          <input type="number" class="text-input narrow" min="2" max="500" [ngModel]="form().capacity" (ngModelChange)="set({ capacity: num($event, 2) })" />
+        }
+        <span class="field-hint">{{ (form().audience === 'individual' ? 'BOOKING_ADMIN.INDIVIDUAL_HINT' : 'BOOKING_ADMIN.GROUP_HINT') | translate }}</span>
+      </div>
+
+      <div class="field-group">
+        <label class="field-label">{{ 'BOOKING_ADMIN.KIND' | translate }}</label>
+        <div class="segmented-control seg" role="group">
+          <input type="radio" name="kind" id="kind-5" [checked]="form().kind === 'IN_PERSON'" (change)="set({ kind: 'IN_PERSON' })" /><label for="kind-5">{{ 'BOOKING_ADMIN.KIND_IN_PERSON' | translate }}</label>
+          <input type="radio" name="kind" id="kind-6" [checked]="form().kind === 'ONLINE'" (change)="set({ kind: 'ONLINE' })" /><label for="kind-6">{{ 'BOOKING_ADMIN.KIND_ONLINE' | translate }}</label>
+        </div>
+        @if (form().kind === 'IN_PERSON') {
+          <input type="text" class="text-input" maxlength="300" [placeholder]="'BOOKING_ADMIN.LOCATION' | translate" [ngModel]="form().location" (ngModelChange)="set({ location: $event })" />
+        } @else {
+          <input type="url" class="text-input" maxlength="500" [placeholder]="'BOOKING_ADMIN.MEETING_URL' | translate" [ngModel]="form().meetingUrl" (ngModelChange)="set({ meetingUrl: $event })" />
+        }
+      </div>
+
+      @if (groups().length || tasks().length) {
+        <div class="field-row">
+          @if (groups().length) {
+            <div class="field-group">
+              <label class="field-label">{{ 'BOOKING_ADMIN.ONLY_GROUP' | translate }}</label>
+              <app-select [options]="groupOptions()" [value]="form().groupId" (valueChange)="set({ groupId: '' + $event })"></app-select>
+            </div>
+          }
+          @if (tasks().length) {
+            <div class="field-group">
+              <label class="field-label">{{ 'BOOKING_ADMIN.ONLY_TASK' | translate }}</label>
+              <app-select [options]="taskOptions()" [value]="form().researchTaskId" (valueChange)="set({ researchTaskId: '' + $event })"></app-select>
+            </div>
+          }
+        </div>
+      }
+
+      @if (mode === 'edit') {
+        <label class="toggle-switch">
+          <input type="checkbox" [checked]="form().active" (change)="set({ active: $any($event.target).checked })" />
+          <span class="toggle-track"></span>
+          <span class="toggle-label">{{ 'BOOKING_ADMIN.ACTIVE' | translate }}</span>
+        </label>
+      }
+
+      @if (formError(); as fe) {
+        <p class="field-error" role="alert">{{ fe | translate }}</p>
+      }
+      <div class="modal-actions">
+        <button type="button" class="btn-ghost" (click)="closeDialog()">{{ 'BOOKING_ADMIN.CANCEL_BTN' | translate }}</button>
+        <button type="button" class="btn-primary save-btn" [disabled]="saving()" (click)="save()">{{ (mode === 'create' ? 'BOOKING_ADMIN.CREATE' : 'BOOKING_ADMIN.SAVE') | translate }}</button>
+      </div>
+    </div>
+  </div>
+}

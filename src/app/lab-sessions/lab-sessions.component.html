@@ -1,0 +1,97 @@
+<div class="page-header">
+  <h1 class="page-title">{{ 'LAB_SESSIONS.TITLE' | translate }}</h1>
+  <p class="page-subtitle">{{ 'LAB_SESSIONS.SUBTITLE' | translate }}</p>
+</div>
+
+@if (loading() && !matrix()) {
+  <app-loading-spinner />
+} @else if (matrix()) {
+  @if (!matrix()!.labDesign) {
+    <p class="hint">{{ 'LAB_SESSIONS.NOT_LAB' | translate }}</p>
+  } @else {
+    @if (eegConnected() !== null) {
+      <p class="eeg-status" [class.eeg-status--ok]="eegConnected()" data-testid="eeg-status">{{ (eegConnected() ? 'LAB_SESSIONS.EEG_OK' : 'LAB_SESSIONS.EEG_MISSING') | translate }}</p>
+    }
+    <p class="hint">{{ 'LAB_SESSIONS.FLOW_HINT' | translate }}</p>
+
+    @for (p of withSessions(); track p.participantId) {
+      <section class="lab-card" [attr.data-participant]="p.participantId">
+        <header class="lab-card-head">
+          <a class="participant-link" [routerLink]="['/protocol-participants', p.participantId]">{{ p.participantId }}</a>
+          @if (p.groupName) { <span class="chip">{{ p.groupName }}</span> }
+          @if (p.excluded) { <span class="chip chip--bad">{{ 'PROTOCOL_PROGRESS.EXCLUDED' | translate }}</span> }
+        </header>
+        <div class="sessions">
+          @if (p.labIntro; as intro) {
+            <div class="session" [class]="'session session--' + (intro.state === 'IN_PROGRESS' ? 'IN_PROGRESS' : intro.state)" [attr.data-session]="intro.sessionId" [attr.data-state]="intro.state" data-testid="lab-intro-card">
+              <div class="session-head"><strong>{{ 'PROTOCOL_PROGRESS.SUB_INTRO' | translate }}</strong></div>
+              <span class="state">{{ 'LAB_SESSIONS.INTRO_STATE_' + intro.state | translate }}</span>
+              <div class="actions">
+                @if (intro.state === 'READY') {
+                  <button type="button" class="btn-primary btn-small" data-testid="lab-open-intro" [disabled]="isBusy(p, intro) || !!p.excluded" (click)="open(p, intro)">{{ 'PROTOCOL_PROGRESS.LAB_OPEN_INTRO' | translate }}</button>
+                }
+              </div>
+            </div>
+          }
+          @for (s of p.lab!; track s.sessionId) {
+            <div class="session" [class]="'session session--' + s.state" [attr.data-session]="s.sessionId" [attr.data-state]="s.state">
+              <div class="session-head">
+                <strong>{{ s.order }}. {{ s.name }}</strong>
+                @if (s.prLabel) { <span class="pr">{{ s.prLabel }}</span> }
+              </div>
+              <span [class]="'state state--' + s.state">{{ 'PROTOCOL_PROGRESS.LAB_STATE_' + s.state | translate }}</span>
+              @if (s.state === 'AWAITING_RELEASE') {
+                <span class="note">{{ 'PROTOCOL_PROGRESS.LAB_AWAITING_NOTE' | translate }}</span>
+              }
+              @if (s.result) {
+                <app-session-result [result]="s.result" [finished]="s.state === 'FINISHED'" [compact]="true"></app-session-result>
+              }
+              @if (s.state === 'FINISHED') {
+                <button type="button" class="btn-ghost btn-ghost--small" data-testid="lab-details" [attr.aria-expanded]="isDetailsOpen(p, s)" (click)="toggleDetails(p, s)">
+                  {{ (isDetailsOpen(p, s) ? 'LAB_SESSIONS.DETAILS_HIDE' : 'LAB_SESSIONS.DETAILS') | translate }}
+                </button>
+              }
+              <div class="actions">
+                @if (canOpen(s)) {
+                  <button type="button" class="btn-primary btn-small" data-testid="lab-open" [disabled]="isBusy(p, s) || !!p.excluded" (click)="open(p, s)">{{ (s.order === 1 ? 'PROTOCOL_PROGRESS.LAB_OPEN_S1' : 'PROTOCOL_PROGRESS.LAB_OPEN_S2') | translate }}</button>
+                }
+                @if (canRelease(s)) {
+                  <button type="button" class="btn-primary btn-small" data-testid="lab-release" [disabled]="isBusy(p, s)" (click)="release(p, s)">{{ 'PROTOCOL_PROGRESS.LAB_RELEASE' | translate }}</button>
+                }
+              </div>
+            </div>
+          }
+        </div>
+        @for (s of p.lab!; track s.sessionId) {
+          @if (isDetailsOpen(p, s)) {
+            <div class="details-block" [attr.data-details]="p.participantId + ':' + s.sessionId">
+              <h3 class="details-title">{{ s.order }}. {{ s.name }}@if (s.prLabel) { <span class="pr"> {{ s.prLabel }}</span> }</h3>
+              @if (fullResultOf(p, s); as full) {
+                <app-session-result [result]="full" [finished]="true"></app-session-result>
+              } @else {
+                <app-loading-spinner />
+              }
+              <a class="btn-ghost btn-ghost--small" data-testid="lab-full-view" [routerLink]="['/results/sessions', p.participantId]" [queryParams]="{ session: s.sessionId }">{{ 'LAB_SESSIONS.FULL_VIEW' | translate }}</a>
+            </div>
+          }
+        }
+        @if (message(); as msg) {
+          @if (msg.participantId === p.participantId) {
+            <p class="field-error">{{ msg.key | translate }}@if (msg.missing.length) { <strong> {{ msg.missing.join(', ') }}</strong> }</p>
+          }
+        }
+      </section>
+    } @empty {
+      <p class="hint">{{ 'LAB_SESSIONS.NOBODY_YET' | translate }}</p>
+    }
+
+    @if (waiting().length) {
+      <h2 class="sub-title">{{ 'LAB_SESSIONS.NOT_REACHED' | translate }}</h2>
+      <ul class="waiting">
+        @for (p of waiting(); track p.participantId) {
+          <li><a class="participant-link" [routerLink]="['/protocol-participants', p.participantId]">{{ p.participantId }}</a></li>
+        }
+      </ul>
+    }
+  }
+}

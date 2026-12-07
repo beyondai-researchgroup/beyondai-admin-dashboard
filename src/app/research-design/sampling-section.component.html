@@ -1,0 +1,36 @@
+<p class="field-hint section-hint">{{ 'RESEARCH_DESIGN.SAMPLING_HINT' | translate }}</p>
+
+<div class="field-group">
+  <label class="field-label">{{ 'RESEARCH_DESIGN.FIELD_POPULATION' | translate }}</label>
+  <textarea
+    class="text-input textarea"
+    rows="2"
+    maxlength="1000"
+    [placeholder]="'RESEARCH_DESIGN.POPULATION_PLACEHOLDER' | translate"
+    [ngModel]="store.design().population"
+    (ngModelChange)="store.patchDesign({ population: $event || null })"
+  ></textarea>
+</div>
+
+<div class="design-grid">
+  <div class="field-group">
+    <label class="field-label">{{ 'RESEARCH_DESIGN.FIELD_SAMPLING' | translate }}</label>
+    <app-select [options]="options()" [value]="store.design().samplingStrategy ?? ''" (valueChange)="setStrategy($event)"></app-select>
+    @if (store.design().samplingStrategy; as s) {
+      <span class="field-hint">{{ 'RESEARCH_DESIGN.SAMPLING_HINT_' + s | translate }}</span>
+    }
+  </div>
+  <div class="field-group">
+    <label class="field-label">{{ 'RESEARCH_DESIGN.FIELD_SAMPLE_SIZE' | translate }}</label>
+    <input
+      type="number"
+      class="text-input"
+      min="1"
+      max="100000"
+      step="1"
+      [ngModel]="store.design().plannedSampleSize"
+      (ngModelChange)="setSize($event)"
+    />
+    <span class="field-hint">{{ 'RESEARCH_DESIGN.SAMPLE_SIZE_HINT' | translate }}</span>
+  </div>
+</div>

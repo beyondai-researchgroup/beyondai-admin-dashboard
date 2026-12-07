@@ -69,9 +69,9 @@ router.get('/:id', async (req, res) => {
     const rows = await sql`
       SELECT "UsesEeg", "EegDeviceType", "TlxCalculateScores", "TlxIncludeWeightings", "Rei40Variant",
              "UsesPsychTests", "StudyDisplayName", "Name", "UsesTlx", "EmailSenderName", "UsesConsentForm",
-             "UsesDemographics", "UsesSheets", "TracksParticipants", "ConsentLanguageSr", "ConsentLanguageEn", "FlowMode",
-             "SetupComplete", (SELECT COUNT(*)::int FROM "ResearchGroup" g WHERE g."ResearchId" = "Research"."Id") AS "GroupCount",
-             "TimerCodeReviewEnabled", "TimerCodeReviewMinutes", "TimerRei40Enabled", "TimerRei40Minutes",
+             "UsesDemographics", "UsesSheets", "UsesCode", "TracksParticipants", "ConsentLanguageSr", "ConsentLanguageEn", "FlowMode",
+             "SetupComplete", "UseProgressPortal", (SELECT COUNT(*)::int FROM "ResearchGroup" g WHERE g."ResearchId" = "Research"."Id") AS "GroupCount",
+             "TimerCodeReviewEnabled", "TimerCodeReviewMinutes", "TimerCodeReviewContinues", "TimerRei40Enabled", "TimerRei40Minutes",
              "TimerBigFiveEnabled", "TimerBigFiveMinutes", "TimerNasaTlxEnabled", "TimerNasaTlxMinutes", "ShowBeyondAiBranding"
       FROM "Research" WHERE "Id" = ${id} LIMIT 1
     `;
@@ -110,12 +110,16 @@ router.get('/:id', async (req, res) => {
       // Excel-like tables (sheets-andrejkatin, 2026-10): when true the "Tabele" nav entry/page appears and
       // participants can be given a personal link to fill the researcher's table. Default false.
       usesSheets: r.UsesSheets,
+      // Programming tasks (code-andrejkatin, 2026-11): enables the "Programerski zadaci" nav entry and personal links. Default false.
+      usesCode: r.UsesCode,
       // 'CLASSIC' (the original BeyondAI flow, every research that existed before the protocol
       // feature) or 'PROTOCOL' (researcher-defined step list). Read-only here: only research
       // creation ever sets it, so nothing on this page can switch a running study between modes.
       flowMode: r.FlowMode,
       // Study wizard (2026-10): false until the wizard that created a PROTOCOL research is finished.
       setupComplete: r.SetupComplete !== false,
+      // PROTOCOL research: the participant gets only the consent mail and one message with the link to their own page of steps (2026-12).
+      useProgressPortal: r.UseProgressPortal === true,
       // Number of participant groups defined for the research (0 = no groups, one shared protocol).
       groupCount: r.GroupCount ?? 0,
       // 2026-09-08 follow-up — whether this research's Participants/Import/Experimental-Sessions
@@ -133,6 +137,7 @@ router.get('/:id', async (req, res) => {
       // gating, this endpoint stays a plain mirror of the columns like every other field here.
       timerCodeReviewEnabled: r.TimerCodeReviewEnabled,
       timerCodeReviewMinutes: r.TimerCodeReviewMinutes,
+      timerCodeReviewContinues: r.TimerCodeReviewContinues === true,
       timerRei40Enabled: r.TimerRei40Enabled,
       timerRei40Minutes: r.TimerRei40Minutes,
       timerBigFiveEnabled: r.TimerBigFiveEnabled,
@@ -159,11 +164,19 @@ router.put('/:id', async (req, res) => {
 
   const {
     usesEeg, eegDeviceType, usesTlx, tlxCalculateScores, tlxIncludeWeightings, rei40Variant,
-    usesPsychTests, studyDisplayName, emailSenderName, usesConsentForm, usesDemographics, usesSheets,
+    usesPsychTests, studyDisplayName, emailSenderName, usesConsentForm, usesDemographics, usesSheets, usesCode,
     tracksParticipants, consentLanguageSr, consentLanguageEn,
-    timerCodeReviewEnabled, timerCodeReviewMinutes, timerRei40Enabled, timerRei40Minutes,
-    timerBigFiveEnabled, timerBigFiveMinutes, timerNasaTlxEnabled, timerNasaTlxMinutes, showBeyondAiBranding,
+    timerCodeReviewEnabled, timerCodeReviewMinutes, timerCodeReviewContinues, timerRei40Enabled, timerRei40Minutes,
+    timerBigFiveEnabled, timerBigFiveMinutes, timerNasaTlxEnabled, timerNasaTlxMinutes, showBeyondAiBranding, useProgressPortal,
   } = req.body ?? {};
+  if (useProgressPortal !== undefined && typeof useProgressPortal !== 'boolean') {
+    res.status(400).json({ error: 'useProgressPortal must be a boolean' });
+    return;
+  }
+  if (timerCodeReviewContinues !== undefined && typeof timerCodeReviewContinues !== 'boolean') {
+    res.status(400).json({ error: 'timerCodeReviewContinues must be a boolean' });
+    return;
+  }
   const timerValues = {
     CodeReview: [timerCodeReviewEnabled, timerCodeReviewMinutes],
     Rei40: [timerRei40Enabled, timerRei40Minutes],
@@ -218,7 +231,11 @@ router.put('/:id', async (req, res) => {
     res.status(400).json({ error: 'showBeyondAiBranding must be a boolean' });
     return;
   }
-  if (typeof usesSheets !== 'boolean') {
+  if (usesCode !== undefined && typeof usesCode !== 'boolean') {
+    res.status(400).json({ error: 'usesCode must be a boolean' });
+    return;
+  }
+  if (usesSheets !== undefined && typeof usesSheets !== 'boolean') {
     res.status(400).json({ error: 'usesSheets must be a boolean' });
     return;
   }
@@ -278,11 +295,13 @@ router.put('/:id', async (req, res) => {
           "EmailSenderName" = ${emailSenderName?.trim() || null},
           "UsesConsentForm" = ${usesConsentForm},
           "UsesDemographics" = ${usesDemographics},
-          "UsesSheets" = ${usesSheets},
+          -- UsesSheets / UsesCode follow the task type and are set on the Zadatak page (task-config), not here
           "ShowBeyondAiBranding" = ${showBeyondAiBranding},
+          "UseProgressPortal" = COALESCE(${useProgressPortal ?? null}::boolean, "UseProgressPortal"),
           "TracksParticipants" = ${effectiveTracksParticipants},
           "ConsentLanguageSr" = ${consentLanguageSr}, "ConsentLanguageEn" = ${consentLanguageEn},
           "TimerCodeReviewEnabled" = ${timerCodeReviewEnabled}, "TimerCodeReviewMinutes" = ${timerCodeReviewEnabled ? timerCodeReviewMinutes : null},
+          "TimerCodeReviewContinues" = COALESCE(${timerCodeReviewContinues ?? null}::boolean, "TimerCodeReviewContinues"),
           "TimerRei40Enabled" = ${timerRei40Enabled}, "TimerRei40Minutes" = ${timerRei40Enabled ? timerRei40Minutes : null},
           "TimerBigFiveEnabled" = ${timerBigFiveEnabled}, "TimerBigFiveMinutes" = ${timerBigFiveEnabled ? timerBigFiveMinutes : null},
           "TimerNasaTlxEnabled" = ${timerNasaTlxEnabled}, "TimerNasaTlxMinutes" = ${timerNasaTlxEnabled ? timerNasaTlxMinutes : null}

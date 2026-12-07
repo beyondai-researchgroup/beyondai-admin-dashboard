@@ -3,6 +3,7 @@
 //   SLOT      attendees of a termin of this session (PROTOCOL researches)
 //   ASSIGNED  participant-sessions assigned to it (classic researches)
 // The task work is read from what the participants actually did, so nobody has to be added by hand.
+import { syncSlotMembership } from '../session-slots/membership.mjs';
 
 const TZ = 'Europe/Belgrade';
 
@@ -44,13 +45,25 @@ export async function loadWorkEvents(sql, researchId) {
     LEFT JOIN "GenericTaskSubmission" sub ON sub."ParticipantGuid" = p."Guid"
     WHERE p."ResearchId" = ${researchId}
   `.catch((err) => { if (err?.code === '42P01') return []; throw err; });
+  // programming tasks (migration 053): a database without it has none
+  const coding = await sql`
+    SELECT p."Guid", p."ParticipantId", p."ParticipantCode", p."GroupId", g."Name" AS "GroupName", tk."Name" AS "TaskName",
+           l."StartedAt", e."SubmittedAt", (e."Status" = 'SUBMITTED') AS "Submitted", COALESCE(e."IsTimedOut", FALSE) AS "TimedOut"
+    FROM "CodeAccessLink" l
+    JOIN "CodeTemplate" t ON t."Id" = l."TemplateId"
+    JOIN "Participant" p ON p."Guid" = l."ParticipantGuid"
+    LEFT JOIN "ResearchGroup" g ON g."Id" = p."GroupId"
+    LEFT JOIN "ResearchTask" tk ON tk."Id" = p."ResearchTaskId"
+    LEFT JOIN "CodeEntry" e ON e."ParticipantGuid" = l."ParticipantGuid"
+    WHERE t."ResearchId" = ${researchId} AND l."StartedAt" IS NOT NULL
+  `.catch((err) => { if (err?.code === '42P01') return []; throw err; });
   const map = (rows, kind) => rows.map((r) => ({
     guid: r.Guid, participantId: r.ParticipantId, code: r.ParticipantCode ?? null, groupId: r.GroupId ?? null, groupName: r.GroupName ?? null, taskName: r.TaskName ?? null,
     kind, startedAt: r.StartedAt, submittedAt: r.Submitted ? (r.SubmittedAt ?? null) : null,
     status: r.Submitted ? (r.TimedOut ? 'TIMED_OUT' : 'SUBMITTED') : 'WORKING',
     durationMin: r.Submitted && r.SubmittedAt && r.StartedAt ? Math.max(0, Math.round((new Date(r.SubmittedAt).getTime() - new Date(r.StartedAt).getTime()) / 60_000)) : null,
   }));
-  return [...map(sheets, 'SHEETS'), ...map(generic, 'GENERIC_TASK')];
+  return [...map(sheets, 'SHEETS'), ...map(generic, 'GENERIC_TASK'), ...map(coding, 'CODING')];
 }
 
 /**
@@ -75,6 +88,7 @@ export function workForSession(session, events, groups) {
 
 /** Every participant of a session (union of the three sources), keyed by participant guid. */
 export async function loadMembers(sql, session, events, groups) {
+  await syncSlotMembership(sql, session.ResearchId); // group slots follow the group, so the count is current
   const members = new Map();
   const add = (guid, participantId, code, groupName, source) => {
     const m = members.get(guid) ?? { guid, participantId, code: code ?? null, groupName: groupName ?? null, sources: [] };

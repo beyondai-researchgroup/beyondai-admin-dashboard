@@ -1,6 +1,6 @@
 import { Component, computed, inject, input, output } from '@angular/core';
 import { TranslateModule, TranslateService } from '@ngx-translate/core';
-import { postSessionQuestions, PostSessionQuestionMeta } from '../../data/post-session-questions-meta';
+import { postSessionQuestions, postSessionQuestionsV2, POST_SESSION_MAIN_LABELS, PostSessionQuestionMeta } from '../../data/post-session-questions-meta';
 
 interface AnswerRow {
   key: string;
@@ -46,10 +46,29 @@ export class PostSessionAnswersModalComponent {
     return this.translate.currentLang === 'en' ? meta.highEn! : meta.highSr;
   }
 
+  private mainLabel(answers: Record<string, unknown>): string {
+    const code = String(answers['q4_main'] ?? '');
+    const label = POST_SESSION_MAIN_LABELS[code];
+    if (!label) return '—';
+    const text = this.translate.currentLang === 'en' ? label.en : label.sr;
+    return code === 'other' && answers['q4_main_other'] ? `${text}: ${answers['q4_main_other']}` : text;
+  }
+
   readonly rows = computed<AnswerRow[]>(() => {
     const answers = this.answers();
     if (!answers) return [];
-    return postSessionQuestions(this.sessionId()).map((meta) => ({
+    // Version 2 (protocol researches, 2026-12-02) has its own questions and one coded choice (which source mattered most).
+    if (answers['v'] === 2) {
+      return postSessionQuestionsV2(this.sessionId()).map((meta) => ({
+        key: meta.key,
+        prompt: this.text(meta),
+        low: this.low(meta),
+        high: this.high(meta),
+        value: meta.key === 'q4_main' ? this.mainLabel(answers) : ((answers[meta.key] as number | string | null) ?? '—'),
+      }));
+    }
+    // q6 exists only for protocol researches: an older answer without it simply has no such row.
+    return postSessionQuestions(this.sessionId()).filter((meta) => meta.key !== 'q6' || answers[meta.key] != null).map((meta) => ({
       key: meta.key,
       prompt: this.text(meta),
       low: this.low(meta),

@@ -83,6 +83,10 @@ export const routes: Routes = [
           ),
       },
       {
+        path: 'eeg-live',
+        loadComponent: () => import('./eeg-live/eeg-live.component').then((m) => m.EegLiveComponent),
+      },
+      {
         path: 'calendar',
         loadComponent: () => import('./calendar/calendar.component').then((m) => m.CalendarComponent),
       },
@@ -106,6 +110,10 @@ export const routes: Routes = [
           import('./protocol-participants/protocol-participants.component').then((m) => m.ProtocolParticipantsComponent),
       },
       {
+        path: 'lab-sessions',
+        loadComponent: () => import('./lab-sessions/lab-sessions.component').then((m) => m.LabSessionsComponent),
+      },
+      {
         path: 'protocol-participants/:id',
         loadComponent: () =>
           import('./protocol-participants/protocol-participant-detail.component').then((m) => m.ProtocolParticipantDetailComponent),
@@ -125,6 +133,14 @@ export const routes: Routes = [
         loadComponent: () =>
           import('./researchers/researchers-manage.component').then((m) => m.ResearchersManageComponent),
         canActivate: [superAdminGuard],
+      },
+      {
+        path: 'results/sessions',
+        loadComponent: () => import('./results/results-sessions/results-sessions.component').then((m) => m.ResultsSessionsComponent),
+      },
+      {
+        path: 'results/sessions/:participantId',
+        loadComponent: () => import('./results/session-details/session-details.component').then((m) => m.SessionDetailsComponent),
       },
       {
         path: 'results/tlx',
@@ -147,6 +163,13 @@ export const routes: Routes = [
           ),
       },
       {
+        path: 'results/review-times',
+        loadComponent: () =>
+          import('./results/results-review-times/results-review-times.component').then(
+            (m) => m.ResultsReviewTimesComponent
+          ),
+      },
+      {
         path: 'results/generic-task',
         loadComponent: () =>
           import('./results/results-generic-task/results-generic-task.component').then(
@@ -154,8 +177,20 @@ export const routes: Routes = [
           ),
       },
       {
+        path: 'code',
+        loadComponent: () => import('./code-tasks/code-tasks.component').then((m) => m.CodeTasksComponent),
+      },
+      {
+        path: 'code/templates/:id',
+        loadComponent: () => import('./code-tasks/code-template-editor.component').then((m) => m.CodeTemplateEditorComponent),
+      },
+      {
         path: 'sheets',
         loadComponent: () => import('./sheets/sheets.component').then((m) => m.SheetsComponent),
+      },
+      {
+        path: 'booking',
+        loadComponent: () => import('./booking/booking.component').then((m) => m.BookingComponent),
       },
       {
         path: 'results/questionnaires',

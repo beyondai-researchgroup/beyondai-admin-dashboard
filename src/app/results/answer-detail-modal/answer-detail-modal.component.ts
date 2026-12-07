@@ -1,7 +1,7 @@
 import { Component, computed, inject, input, output } from '@angular/core';
 import { TranslateModule, TranslateService } from '@ngx-translate/core';
 import { REI40_ITEMS_META, REI40_SUBSCALE_ORDER, Rei40Subscale } from '../../data/rei40-items-meta';
-import { BIGFIVE_ITEMS_META, BIGFIVE_FACTOR_ORDER, BigFiveFactor } from '../../data/bigfive-items-meta';
+import { BIGFIVE_ITEMS_META, BIGFIVE_IPIP50_META, BIGFIVE_FACTOR_ORDER, BigFiveFactor } from '../../data/bigfive-items-meta';
 
 export type AnswerDetailInstrument = 'rei40' | 'bigfive';
 
@@ -73,9 +73,11 @@ export class AnswerDetailModalComponent {
     if (!answers) return [];
 
     if (this.instrument() === 'bigfive') {
+      // Answers of 29 items belong to the researchers' original set; 50 answers to the published IPIP-50 form that replaced it.
+      const bigFiveItems = Object.keys(answers).length >= 50 ? BIGFIVE_IPIP50_META : BIGFIVE_ITEMS_META;
       return BIGFIVE_FACTOR_ORDER.map((factor) => ({
         label: BIGFIVE_FACTOR_LABEL[factor],
-        rows: BIGFIVE_ITEMS_META.filter((item) => item.factor === factor).map((item) => ({
+        rows: bigFiveItems.filter((item) => item.factor === factor).map((item) => ({
           id: item.id,
           text: this.itemText(item),
           value: answers[item.id] ?? answers[String(item.id)] ?? '—',

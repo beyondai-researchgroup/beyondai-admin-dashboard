@@ -44,6 +44,26 @@ function readScopeAndFilters(req, res) {
 
 // ── NASA-TLX ────────────────────────────────────────────────────────────
 
+// The study condition of a laboratory session, for the TLX results (same naming as the post-session results and the analysis export):
+// Sessions.Id 1 Intro, 2 AI (classic), 3 Report, 4 Hybrid ("AI mode"). TlxResult stores the session under NASA-TLX's own label.
+const TLX_SESSION_ID = { 'Uvodna sesija': 1, 'Sesija 1': 2, 'Sesija 2': 3, 'Hibridna sesija': 4 };
+const TLX_CONDITION = {
+  1: { code: 'INTRO', sr: 'Uvodna sesija', en: 'Introduction' },
+  2: { code: 'AI', sr: 'AI klasični', en: 'Classic AI' },
+  3: { code: 'REPORT', sr: 'Report', en: 'Report' },
+  4: { code: 'HYBRID', sr: 'AI mode', en: 'AI mode' },
+};
+const CONDITION_ORDER = ['REPORT', 'HYBRID', 'AI', 'INTRO'];
+const TLX_SCALES = ['MentalDemand', 'PhysicalDemand', 'TemporalDemand', 'Performance', 'Effort', 'Frustration', 'RawTLX', 'WeightedTLX'];
+
+const meanOf = (v) => (v.length ? v.reduce((a, b) => a + b, 0) / v.length : null);
+const sdOf = (v) => {
+  if (v.length < 2) return null;
+  const m = meanOf(v);
+  return Math.sqrt(v.reduce((a, b) => a + (b - m) ** 2, 0) / (v.length - 1));
+};
+const r2 = (n) => (n == null || !Number.isFinite(n) ? null : Math.round(n * 100) / 100);
+
 router.get('/tlx', async (req, res) => {
   const scope = readScopeAndFilters(req, res);
   if (!scope) return;
@@ -51,7 +71,39 @@ router.get('/tlx', async (req, res) => {
 
   try {
     const sql = getDb();
-    if (req.query.mode === 'aggregate') {
+    if (req.query.mode === 'conditions') {
+      // The NASA-TLX scores per study condition (Report, AI mode ...): n, mean and SD of the six scales and the Raw TLX (and the weighted
+      // score only when anybody has one). Excluded and test participants are left out, like in the analysis export. The pooled aggregate
+      // mixes the Intro with the compared sessions, which a laboratory study does not want.
+      const rows = await sql`
+        SELECT t."ParticipantId", t."SessionId" AS "Label", t."MentalDemand", t."PhysicalDemand", t."TemporalDemand", t."Performance",
+               t."Effort", t."Frustration", t."RawTLX", t."WeightedTLX", t."IsTimedOut"
+        FROM "TlxResult" t
+        JOIN "Participant" p ON p."Guid" = t."ParticipantGuid"
+        WHERE (${researchId}::int IS NULL OR p."ResearchId" = ${researchId})
+          AND (${participantId}::text IS NULL OR t."ParticipantId" = ${participantId})
+          AND p."ExcludedAt" IS NULL AND p."IsTestParticipant" = FALSE
+      `;
+      const by = new Map();
+      for (const r of rows) {
+        const cond = TLX_CONDITION[TLX_SESSION_ID[r.Label]];
+        if (!cond) continue; // a standalone administration has no study condition
+        if (!by.has(cond.code)) by.set(cond.code, { ...cond, rows: [] });
+        by.get(cond.code).rows.push(r);
+      }
+      const hasWeighted = rows.some((r) => r.WeightedTLX != null);
+      const dims = hasWeighted ? TLX_SCALES : TLX_SCALES.filter((d) => d !== 'WeightedTLX');
+      const conditions = CONDITION_ORDER.filter((c) => by.has(c)).map((c) => {
+        const g = by.get(c);
+        const stats = {};
+        for (const d of dims) {
+          const vals = g.rows.map((r) => (r[d] == null ? null : Number(r[d]))).filter((v) => v !== null && Number.isFinite(v));
+          stats[d] = { n: vals.length, mean: r2(meanOf(vals)), sd: r2(sdOf(vals)) };
+        }
+        return { code: g.code, labelSr: g.sr, labelEn: g.en, n: g.rows.length, timedOut: g.rows.filter((r) => r.IsTimedOut === true).length, stats };
+      });
+      res.json({ hasWeighted, dimensions: dims, conditions });
+    } else if (req.query.mode === 'aggregate') {
       const rows = await sql`
         SELECT COUNT(*)::int AS count,
           AVG(t."MentalDemand") AS "MentalDemand_avg", STDDEV_SAMP(t."MentalDemand") AS "MentalDemand_stddev",
@@ -90,6 +142,12 @@ router.get('/tlx', async (req, res) => {
                  WHEN 'Sesija 2' THEN 3
                  WHEN 'Hibridna sesija' THEN 4
                END AS "DbSessionId",
+               CASE t."SessionId"
+                 WHEN 'Uvodna sesija' THEN 'INTRO'
+                 WHEN 'Sesija 1' THEN 'AI'
+                 WHEN 'Sesija 2' THEN 'REPORT'
+                 WHEN 'Hibridna sesija' THEN 'HYBRID'
+               END AS "Condition",
                psr."Answers" AS "PostSessionAnswers"
         FROM "TlxResult" t
         JOIN "Participant" p ON p."Guid" = t."ParticipantGuid"

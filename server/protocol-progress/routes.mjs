@@ -3,8 +3,13 @@ import { getDb } from '../db.mjs';
 import { requireAuth } from '../auth/middleware.mjs';
 import { resolveResearchScope, ScopeForbiddenError } from '../scope.mjs';
 import { hasMinRole } from '../roles.mjs';
+import { syncSlotMembership } from '../session-slots/membership.mjs';
 import { dateOnly } from '../date-only.mjs';
-import { advanceParticipant, resendStep, markStep } from '../protocol/engine.mjs';
+import { advanceParticipant, resendStep, markStep, openStepOnSite, DEFAULT_MIN_GAP_MINUTES, ensurePortalToken, portalUrlFor, resendPortalMail } from '../protocol/engine.mjs';
+import { loadLabStep, labSessionStates, labSessionRowsOfResearch, labIntroRow, computeIntroState, computeLabStates, computeLabSubSteps, openLabSession, releaseLabSession, closeLabSession } from '../protocol/lab-sessions.mjs';
+import { labCodeReviewUrl, labLinkAvailable } from '../protocol/engine.mjs';
+import { loadSessionResults, resultOfSession } from '../protocol/session-results.mjs';
+import { reviewAssignmentOf, REVIEW_MODES, MODE_ORDER } from '../protocol/review-assignment.mjs';
 
 // Participant progress through a research's protocol (2026-10) — what the researcher sees and does:
 // a matrix of every participant x step, one participant's timeline with the live link of the step
@@ -18,7 +23,7 @@ router.use(requireAuth);
 
 const WRITE_ROLES = ['OWNER', 'COLLABORATOR'];
 const MAX_START_ALL = 200;
-const FORMS_STEP_TYPES = ['QUESTIONNAIRE', 'CONSENT', 'EXTERNAL_LINK'];
+const FORMS_STEP_TYPES = ['QUESTIONNAIRE', 'CONSENT', 'EXTERNAL_LINK', 'MATERIAL'];
 const MODULE_TOKEN_TYPES = { REI40: 'REI40', BIGFIVE: 'BIGFIVE', NASA_TLX: 'NASA_TLX', DEMOGRAPHIC: 'DEMOGRAPHIC' };
 
 const urls = () => ({
@@ -30,6 +35,8 @@ const urls = () => ({
   GENERIC_TASK: process.env.TASK_APP_URL || 'http://localhost:4304',
   CODE_REVIEW: process.env.CODE_REVIEW_APP_URL || 'http://localhost:4202',
   SHEETS: process.env.SHEETS_APP_URL || 'http://localhost:4307',
+  CODING: process.env.CODE_APP_URL || 'http://localhost:4308',
+  BOOKING: process.env.BOOKING_APP_URL || 'http://localhost:4309',
 });
 
 function scopeGuard(req, res, id) {
@@ -76,7 +83,7 @@ async function findParticipant(sql, researchId, participantId) {
   const rows = await sql`
     SELECT p."Guid", p."ParticipantId", p."ParticipantCode", p."Email", p."Language", p."GroupId", g."Name" AS "GroupName",
            p."ResearchTaskId", t."Name" AS "TaskName",
-           p."CodeReviewPrConfigId", pc."Label" AS "PrLabel"
+           p."CodeReviewPrConfigId", pc."Label" AS "PrLabel", p."ExcludedAt", p."ExclusionReason", p."ResearchId"
     FROM "Participant" p LEFT JOIN "ResearchGroup" g ON g."Id" = p."GroupId"
     LEFT JOIN "ResearchTask" t ON t."Id" = p."ResearchTaskId"
     LEFT JOIN "ResearchPrConfig" pc ON pc."Id" = p."CodeReviewPrConfigId"
@@ -130,18 +137,64 @@ async function genericTaskActivityByGuid(sql, researchId) {
   }
   return map;
 }
+/** The same for a programming task: the link exists (NOT_OPENED), the participant pressed Start (WORKING), handed in or ran out of time. */
+async function codeActivityByGuid(sql, researchId) {
+  const rows = await sql`
+    SELECT l."ParticipantGuid", l."StartedAt", e."SubmittedAt", e."UpdatedAt", COALESCE(e."IsTimedOut", FALSE) AS "TimedOut", (e."Status" = 'SUBMITTED') AS "Submitted"
+    FROM "CodeAccessLink" l
+    JOIN "CodeTemplate" t ON t."Id" = l."TemplateId"
+    LEFT JOIN "CodeEntry" e ON e."ParticipantGuid" = l."ParticipantGuid"
+    WHERE t."ResearchId" = ${researchId}
+  `;
+  const map = new Map();
+  for (const r of rows) {
+    const activity = r.Submitted ? (r.TimedOut ? 'TIMED_OUT' : 'SUBMITTED') : r.StartedAt ? 'WORKING' : 'NOT_OPENED';
+    map.set(r.ParticipantGuid, { activity, activityAt: r.SubmittedAt ?? r.UpdatedAt ?? r.StartedAt ?? null, startedAt: r.StartedAt ?? null });
+  }
+  return map;
+}
+/**
+ * Who holds a place in which booking step, and when: keyed `${stepId}:${participantGuid}`. activityAt is the start of the booked slot
+ * (a real moment, not a date string), so the page can show "Termin: 3. 12. u 10:00" in the participant's language.
+ */
+async function bookingActivityByKey(sql, researchId) {
+  const rows = await sql`
+    SELECT r."StepId", r."ParticipantGuid", (s."SlotDate" + s."StartTime") AT TIME ZONE 'Europe/Belgrade' AS "StartsAt"
+    FROM "BookingReservation" r JOIN "BookingSlot" s ON s."Id" = r."SlotId"
+    WHERE s."ResearchId" = ${researchId} AND r."CancelledAt" IS NULL
+  `;
+  return new Map(rows.map((r) => [`${r.StepId}:${r.ParticipantGuid}`, { activity: 'BOOKED', activityAt: r.StartsAt, startedAt: null }]));
+}
+/**
+ * Where each interview stands: keyed `${stepId}:${participantGuid}`. A saved but unfinished transcript is a draft (INTERVIEW_DRAFT),
+ * a finished one is INTERVIEWED; activityAt is the time of the last save.
+ */
+async function interviewActivityByKey(sql, researchId) {
+  const rows = await sql`
+    SELECT r."StepId", r."ParticipantGuid", r."IsDraft", r."SubmittedAt"
+    FROM "QuestionnaireResponse" r JOIN "ResearchProtocolStep" s ON s."Id" = r."StepId"
+    WHERE s."ResearchId" = ${researchId} AND s."Config" @> '{"interview": true}'::jsonb
+  `;
+  return new Map(rows.map((r) => [`${r.StepId}:${r.ParticipantGuid}`, { activity: r.IsDraft ? 'INTERVIEW_DRAFT' : 'INTERVIEWED', activityAt: r.SubmittedAt, startedAt: null }]));
+}
+const isBookingStep = (s) => s.StepType === 'SLOT_BOOKING';
+const isInterviewStep = (s) => s.StepType === 'QUESTIONNAIRE' && s.Config?.interview === true;
+const isCodingStep = (s) => s.StepType === 'EXPERIMENT' && s.Config?.taskKind === 'CODING';
 const isSheetsStep = (s) => s.StepType === 'EXPERIMENT' && s.Config?.taskKind === 'SHEETS';
 const isGenericTaskStep = (s) => s.StepType === 'EXPERIMENT' && s.Config?.taskKind === 'GENERIC_TASK';
 /** Steps whose work state (and start time) the platform can follow. */
-const tracksActivity = (s) => isSheetsStep(s) || isGenericTaskStep(s);
+const tracksActivity = (s) => isSheetsStep(s) || isGenericTaskStep(s) || isCodingStep(s) || isBookingStep(s) || isInterviewStep(s);
 /** The activity maps of a research, one per kind of task its protocol has. */
 async function activityMaps(sql, researchId, steps) {
   return {
     sheets: steps.some(isSheetsStep) ? await sheetActivityByGuid(sql, researchId) : new Map(),
     generic: steps.some(isGenericTaskStep) ? await genericTaskActivityByGuid(sql, researchId) : new Map(),
+    coding: steps.some(isCodingStep) ? await codeActivityByGuid(sql, researchId) : new Map(),
+    booking: steps.some(isBookingStep) ? await bookingActivityByKey(sql, researchId) : new Map(),
+    interview: steps.some(isInterviewStep) ? await interviewActivityByKey(sql, researchId) : new Map(),
   };
 }
-const activityOf = (maps, step, guid) => (isSheetsStep(step) ? maps.sheets.get(guid) : isGenericTaskStep(step) ? maps.generic.get(guid) : null) ?? null;
+const activityOf = (maps, step, guid) => (isSheetsStep(step) ? maps.sheets.get(guid) : isGenericTaskStep(step) ? maps.generic.get(guid) : isCodingStep(step) ? maps.coding.get(guid) : isBookingStep(step) ? maps.booking.get(`${step.Id}:${guid}`) : isInterviewStep(step) ? maps.interview.get(`${step.Id}:${guid}`) : null) ?? null;
 
 const mapEngine = (r) => ({
   ok: r.ok, reason: r.reason ?? null, sentStepIds: r.sent ?? [], currentStepId: r.current ?? null, finished: !!r.finished,
@@ -153,6 +206,7 @@ router.get('/:researchId/participants', async (req, res) => {
     const research = await protocolResearch(req, res, false);
     if (!research) return;
     const sql = getDb();
+    await syncSlotMembership(sql, research.Id);
     const steps = await sql`
       SELECT "Id","StepType","TitleSr","TitleEn","Delivery","Config" FROM "ResearchProtocolStep" WHERE "ResearchId" = ${research.Id} ORDER BY "SortOrder","Id"
     `;
@@ -161,7 +215,7 @@ router.get('/:researchId/participants', async (req, res) => {
     const participants = await sql`
       SELECT p."Guid", p."ParticipantId", p."ParticipantCode", p."Email", p."Language", p."GroupId", g."Name" AS "GroupName",
              p."ResearchTaskId", t."Name" AS "TaskName", p."GroupAssignedBy", p."TaskAssignedBy",
-             p."CodeReviewPrConfigId", pc."Label" AS "PrLabel",
+             p."CodeReviewPrConfigId", pc."Label" AS "PrLabel", p."ExcludedAt", p."ExclusionReason",
              (SELECT COUNT(*)::int FROM "EmailOutbox" o WHERE o."ParticipantGuid" = p."Guid" AND o."Status" IN ('PENDING','SENDING')) AS "MailPending",
              (SELECT COUNT(*)::int FROM "EmailOutbox" o WHERE o."ParticipantGuid" = p."Guid" AND o."Status" = 'FAILED') AS "MailFailed",
              (SELECT TO_CHAR(es."SessionDate", 'YYYY-MM-DD') || ' ' || TO_CHAR(sl."StartTime", 'HH24:MI')
@@ -195,11 +249,53 @@ router.get('/:researchId/participants', async (req, res) => {
       m[r.StepId] = { status: r.Status, scheduledFor: r.ScheduledFor, sentAt: r.SentAt, completedAt: r.CompletedAt };
       byGuid.set(r.ParticipantGuid, m);
     }
+    // Laboratory design: the state of each participant's two review sessions (locked / ready / baseline / in progress / finished).
+    const labStep = await loadLabStep(sql, research.Id);
+    const labByGuid = new Map();
+    const introByGuid = new Map();
+    if (labStep) {
+      const labRows = new Map();
+      for (const r of await labSessionRowsOfResearch(sql, research.Id)) {
+        const list = labRows.get(r.ParticipantGuid) ?? [];
+        list.push(r);
+        labRows.set(r.ParticipantGuid, list);
+      }
+      // The introduction rows (labIntro) so that session 1 shows as waiting until the introduction is finished.
+      if (labStep.Config?.labIntro === true) {
+        for (const r of await sql`SELECT "ParticipantGuid","SessionId","IsFinished","FinishedAt","OpenedAt" FROM "ParticipantSession" WHERE "ResearchId" = ${research.Id} AND "SequenceOrder" = 0 AND "ReviewMode" IS NULL`) introByGuid.set(r.ParticipantGuid, r);
+      }
+      for (const [guid, list] of labRows) labByGuid.set(guid, computeLabStates(list, labStep, new Date(), introByGuid.get(guid) ?? null));
+    }
+    // The results of the sessions (decision, NASA-TLX, EEG check ...), shown right next to each session without opening the participant.
+    const sessionResults = labStep ? await loadSessionResults(sql, research.Id, { light: true }) : new Map();
+    // What every participant is assigned (PR and mode of each review session), from the group right after the import and from the real sessions later.
+    const reviewStep = steps.find((s) => s.StepType === 'EXPERIMENT' && s.Config?.taskKind === 'CODE_REVIEW') ?? null;
+    const reviewByGuid = new Map();
+    const reviewPrs = new Map();
+    if (reviewStep) {
+      const prLabel = new Map((await sql`SELECT "Id","Label" FROM "ResearchPrConfig" WHERE "ResearchId" = ${research.Id}`).map((r) => [r.Id, r.Label]));
+      const sessionRows = new Map();
+      for (const r of await sql`SELECT "ParticipantGuid","SessionId","SequenceOrder","PrConfigId","ReviewMode","IsFinished" FROM "ParticipantSession" WHERE "ResearchId" = ${research.Id}`) {
+        const list = sessionRows.get(r.ParticipantGuid) ?? [];
+        list.push(r);
+        sessionRows.set(r.ParticipantGuid, list);
+      }
+      for (const p of participants) {
+        const labState = new Map((labByGuid.get(p.Guid) ?? []).map((x) => [x.sessionId, x.state]));
+        const a = reviewAssignmentOf({ step: reviewStep, participant: { GroupId: p.GroupId, CodeReviewPrConfigId: p.CodeReviewPrConfigId }, existing: sessionRows.get(p.Guid) ?? [], prLabel, labState });
+        reviewByGuid.set(p.Guid, a);
+        for (const x of a.sessions ?? []) if (x.prConfigId != null) reviewPrs.set(x.prConfigId, { id: x.prConfigId, label: x.prLabel });
+      }
+    }
     res.json({
+      reviewDesign: !!reviewStep,
+      reviewPrs: [...reviewPrs.values()].sort((a, b) => String(a.label).localeCompare(String(b.label), undefined, { numeric: true })),
+      reviewModes: MODE_ORDER.map((m) => ({ code: m, labelSr: REVIEW_MODES[m].sr, labelEn: REVIEW_MODES[m].en })),
+      labDesign: !!labStep,
       groups: groups.map((g) => ({ id: g.Id, name: g.Name, weight: g.Weight, isControl: g.IsControl })),
       tasks: tasks.map((t) => ({ id: t.Id, name: t.Name, weight: t.Weight })),
       prTasks: prTasks.map((t) => ({ id: t.Id, label: t.Label })),
-      steps: steps.map((s) => ({ id: s.Id, stepType: s.StepType, titleSr: s.TitleSr, titleEn: s.TitleEn, delivery: s.Delivery })),
+      steps: steps.map((s) => ({ id: s.Id, stepType: s.StepType, titleSr: s.TitleSr, titleEn: s.TitleEn, delivery: s.Delivery, afterReviewSession: s.Config?.afterReviewSession ?? null, interview: s.Config?.interview === true })),
       participants: participants.map((p) => {
         const statuses = byGuid.get(p.Guid) ?? {};
         for (const s of activitySteps) {
@@ -216,6 +312,9 @@ router.get('/:researchId/participants', async (req, res) => {
           taskId: p.ResearchTaskId ?? null, taskName: p.TaskName ?? null, taskAssignedBy: p.TaskAssignedBy ?? null,
           mailPending: p.MailPending, mailFailed: p.MailFailed, nextSlot: p.NextSlot ?? null,
           prConfigId: p.CodeReviewPrConfigId ?? null, prLabel: p.PrLabel ?? null,
+          excluded: p.ExcludedAt != null, exclusionReason: p.ExclusionReason ?? null,
+          ...(reviewStep ? { review: reviewByGuid.get(p.Guid) ?? { sessions: null, reason: 'NO_MODE' } } : {}),
+          ...(labStep ? { lab: (labByGuid.get(p.Guid) ?? []).map((s) => ({ sessionId: s.sessionId, name: s.name, order: s.order, state: s.state, unlockAt: s.unlockAt, prLabel: s.prLabel, result: resultOfSession(sessionResults, p.Guid, s) })), labIntro: computeIntroState(introByGuid.get(p.Guid) ?? null) } : {}),
         };
       }),
     });
@@ -252,19 +351,29 @@ router.get('/:researchId/participants/:participantId', async (req, res) => {
       SELECT l."Token", l."ExpiresAt" FROM "SheetAccessLink" l JOIN "SheetWorkbook" w ON w."Id" = l."WorkbookId"
       WHERE l."ParticipantGuid" = ${p.Guid} AND w."ResearchId" = ${research.Id} ORDER BY l."CreatedAt" DESC LIMIT 1
     `)[0] ?? null;
+    const codeLink = (await sql`
+      SELECT l."Token", l."ExpiresAt" FROM "CodeAccessLink" l JOIN "CodeTemplate" t ON t."Id" = l."TemplateId"
+      WHERE l."ParticipantGuid" = ${p.Guid} AND t."ResearchId" = ${research.Id} LIMIT 1
+    `)[0] ?? null;
     const progress = new Map(rows.map((r) => [r.StepId, r]));
     const maps = await activityMaps(sql, research.Id, steps);
     const stepLinkById = new Map(stepLinks.map((l) => [l.StepId, l]));
     const moduleLinkByType = new Map(moduleLinks.map((l) => [l.SurveyType, l]));
     const u = urls();
     const linkFor = (s) => {
+      // An interview is filled in by the researcher: there is nothing to open for the participant.
+      if (isInterviewStep(s)) return { linkUrl: null, linkExpired: false };
       let link = null;
       let base = null;
       const kind = s.StepType === 'EXPERIMENT' ? s.Config?.taskKind : null;
       if (FORMS_STEP_TYPES.includes(s.StepType) || kind === 'GOOGLE_FORM') { link = stepLinkById.get(s.Id); base = u.FORMS; }
+      else if (s.StepType === 'SLOT_BOOKING') { link = stepLinkById.get(s.Id); base = u.BOOKING; }
       else if (kind === 'SHEETS') { link = sheetLink; base = u.SHEETS; }
+      else if (kind === 'CODING') { link = codeLink; base = u.CODING; }
       else if (kind === 'GENERIC_TASK') { link = moduleLinkByType.get('GENERIC_TASK'); base = u.GENERIC_TASK; }
       else if (kind === 'CODE_REVIEW') {
+        // Lab design: nobody is sent a link, the researcher opens each session with its own button.
+        if (s.Config?.labMode === true) return { linkUrl: null, linkExpired: false };
         const l = moduleLinkByType.get('CODE_REVIEW');
         if (!l) return { linkUrl: null, linkExpired: false };
         return { linkUrl: `${u.CODE_REVIEW.replace(/\/$/, '')}/?link=${l.Token}`, linkExpired: new Date(l.ExpiresAt) < new Date() };
@@ -278,6 +387,30 @@ router.get('/:researchId/participants/:participantId', async (req, res) => {
       FROM "ParticipantSession" ps JOIN "Sessions" s ON s."Id" = ps."SessionId"
       WHERE ps."ParticipantGuid" = ${p.Guid} ORDER BY COALESCE(ps."SequenceOrder", ps."SessionId")
     `;
+    const labStep = await loadLabStep(sql, research.Id);
+    const labStates = labStep ? await labSessionStates(sql, p.Guid, labStep) : [];
+    const sessionResults = labStep ? await loadSessionResults(sql, research.Id, { guid: p.Guid }) : new Map();
+    const introState = labStep ? computeIntroState(await labIntroRow(sql, p.Guid, labStep)) : null;
+    // What each lab session is made of besides the baseline: the decision, NASA-TLX and the short post-session questionnaire.
+    const decisionAt = new Map((await sql`SELECT "SessionId","DecidedAt" FROM "ReviewDecision" WHERE "ParticipantGuid" = ${p.Guid}`).map((x) => [x.SessionId, x.DecidedAt]));
+    const postAt = new Map((await sql`SELECT "SessionId","CompletedAt" FROM "PostSessionResponse" WHERE "ParticipantGuid" = ${p.Guid}`).map((x) => [x.SessionId, x.CompletedAt]));
+    const tlxAt = new Map((await sql`SELECT "SessionId","CompletedAt" FROM "TlxResult" WHERE "ParticipantGuid" = ${p.Guid}`).map((x) => [x.SessionId, x.CompletedAt]));
+    const decisionIds = { has: (id) => decisionAt.has(id) };
+    const postIds = { has: (id) => postAt.has(id) };
+    const tlxLabels = { has: (id) => tlxAt.has(id) };
+    const TLX_LABEL = { 1: 'Uvodna sesija', 2: 'Sesija 1', 3: 'Sesija 2', 4: 'Hibridna sesija' };
+    const baselineByGuidSession = new Map();
+    if (labStep) {
+      const phases = await sql`
+        SELECT "SessionId","Phase","StartedAt","EndedAt","TypedChars" FROM "SessionBaselinePhase"
+        WHERE "ParticipantGuid" = ${p.Guid} ORDER BY "SessionId","StartedAt"
+      `;
+      for (const ph of phases) {
+        const list = baselineByGuidSession.get(ph.SessionId) ?? [];
+        list.push({ phase: ph.Phase, startedAt: ph.StartedAt, endedAt: ph.EndedAt, typedChars: ph.TypedChars });
+        baselineByGuidSession.set(ph.SessionId, list);
+      }
+    }
     const slots = await sql`
       SELECT sl."Id", es."SessionDate", TO_CHAR(sl."StartTime", 'HH24:MI') AS "StartHm", sl."DurationMinutes", sl."Kind",
              sl."MeetingUrl", sl."Location", sl."ProtocolStepId", sl."GoogleCalendarEventUrl"
@@ -285,12 +418,63 @@ router.get('/:researchId/participants/:participantId', async (req, res) => {
       JOIN "ExperimentalSession" es ON es."Id" = sl."ExperimentalSessionId"
       WHERE a."ParticipantGuid" = ${p.Guid} ORDER BY es."SessionDate", sl."StartTime"
     `;
+    // The participant's own page of steps (opt-in per research): whether it is on, and its address once it exists.
+    const portalOn = (await sql`SELECT "UseProgressPortal" FROM "Research" WHERE "Id" = ${research.Id}`)[0]?.UseProgressPortal === true;
+    const portalToken = portalOn ? (await sql`SELECT "Token" FROM "ParticipantPortalLink" WHERE "ParticipantGuid" = ${p.Guid}`)[0]?.Token ?? null : null;
+    // The detailed course of the laboratory step (shown inside its one timeline item).
+    let labSubSteps = [];
+    let labScheduledFor = null;
+    if (labStep) {
+      const introRow = (await sql`
+        SELECT "SessionId","OpenedAt","IsFinished","FinishedAt" FROM "ParticipantSession" WHERE "ParticipantGuid" = ${p.Guid} AND "SequenceOrder" = 0 LIMIT 1
+      `)[0] ?? null;
+      const stepById = new Map(steps.map((s) => [s.Id, s]));
+      const doneOf = (s) => ['COMPLETED', 'SKIPPED'].includes(progress.get(s.Id)?.Status ?? '');
+      const atOf = (s) => progress.get(s.Id)?.CompletedAt ?? null;
+      const after1 = steps.find((s) => s.Config?.afterReviewSession === 1 && !isInterviewStep(s));
+      const after1Act = after1 ? activityOf(maps, after1, p.Guid) : null;
+      // Before the sessions exist (the step has not been reached yet) the two planned sessions are shown as waiting.
+      const plannedSessions = [1, 2].map((order) => ({ sessionId: null, order, state: 'WAITING_PREVIOUS', openedAt: null, baselineDoneAt: null, reviewReleasedAt: null, unlockAt: null }));
+      // The next booked session while its time is still ahead and no session is open right now (then the item is "scheduled", not "in progress").
+      const nowMs = Date.now();
+      const upcoming = steps.filter(isBookingStep)
+        .map((s) => activityOf(maps, s, p.Guid)?.activityAt).filter(Boolean)
+        .map((d) => new Date(d)).filter((d) => d.getTime() > nowMs).sort((a, b) => a - b)[0] ?? null;
+      const sessionOpen = labStates.some((s) => s.openedAt && s.state !== 'FINISHED') || (introRow?.OpenedAt && !introRow.IsFinished);
+      labScheduledFor = upcoming && !sessionOpen ? upcoming.toISOString() : null;
+      labSubSteps = computeLabSubSteps({
+        labStep,
+        sessions: (labStates.length ? labStates : plannedSessions).map((s) => ({ ...s, decidedAt: decisionAt.get(s.sessionId) ?? null, tlxAt: tlxAt.get(TLX_LABEL[s.sessionId]) ?? null, postAt: postAt.get(s.sessionId) ?? null, baselinePhases: baselineByGuidSession.get(s.sessionId) ?? [] })),
+        intro: introRow ? { sessionId: introRow.SessionId, isFinished: introRow.IsFinished === true, openedAt: introRow.OpenedAt, decidedAt: decisionAt.get(1) ?? null, tlxAt: tlxAt.get(TLX_LABEL[1]) ?? null } : null,
+        bookingAfter1: after1 ? { stepId: after1.Id, done: doneOf(after1), at: atOf(after1), slotAt: after1Act?.activityAt ?? null } : null,
+        interviews: steps.filter((s) => isInterviewStep(s) && s.Config?.afterReviewSession != null).map((s) => ({
+          stepId: s.Id, after: s.Config.afterReviewSession, done: doneOf(s), at: atOf(s), draft: activityOf(maps, s, p.Guid)?.activity === 'INTERVIEW_DRAFT',
+        })),
+        closing: steps.filter((s) => s.Config?.afterReviewSession === 2 && !isInterviewStep(s)).map((s) => ({ stepId: s.Id, done: doneOf(s), at: atOf(s), onSite: stepById.get(s.Id)?.Config?.onSite === true })),
+      });
+    }
     res.json({
       slots: slots.map((x) => ({
         id: x.Id, date: dateOnly(x.SessionDate), time: x.StartHm, durationMinutes: x.DurationMinutes, kind: x.Kind,
         meetingUrl: x.MeetingUrl, location: x.Location, stepId: x.ProtocolStepId ?? null, calendarUrl: x.GoogleCalendarEventUrl ?? null,
       })),
       reviewSessions: reviewSessions.map((r) => ({ sessionId: r.SessionId, name: r.Name, finished: r.IsFinished, finishedAt: r.FinishedAt })),
+      // Laboratory design: the two review sessions with their state and what the researcher may do with them.
+      lab: labStep ? {
+        minGapMinutes: labStep.Config?.minGapMinutes ?? DEFAULT_MIN_GAP_MINUTES,
+        baseline: labStep.Config?.baseline !== false,
+        subSteps: labSubSteps,
+        scheduledFor: labScheduledFor,
+        // The one address of the participant for the whole day: the researcher opens each part and the participant's page follows by itself.
+        link: labStates.length || introState ? await labCodeReviewUrl(sql, p) : null,
+        // true on the hosted admin: the link to the session is only shown by the admin that runs on the laboratory laptop
+        linkLocalOnly: (labStates.length || introState) ? !labLinkAvailable() : false,
+        intro: introState,
+        sessions: labStates.map((s) => ({ ...s, result: resultOfSession(sessionResults, p.Guid, s), unlockAt: s.unlockAt, baselinePhases: baselineByGuidSession.get(s.sessionId) ?? [], decisionDone: decisionIds.has(s.sessionId), tlxDone: tlxLabels.has(TLX_LABEL[s.sessionId]), postSessionDone: postIds.has(s.sessionId) })),
+      } : null,
+      excluded: p.ExcludedAt != null,
+      exclusionReason: p.ExclusionReason ?? null,
+      portal: portalOn ? { url: portalToken ? portalUrlFor(portalToken) : null } : null,
       participantId: p.ParticipantId,
       email: p.Email,
       language: p.Language,
@@ -307,6 +491,11 @@ router.get('/:researchId/participants/:participantId', async (req, res) => {
         return {
           activity: act?.activity ?? null, activityAt: act?.activityAt ?? null, startedAt: act?.startedAt ?? null,
           id: s.Id, stepType: s.StepType, titleSr: s.TitleSr, titleEn: s.TitleEn, delivery: s.Delivery, delayDays: s.DelayDays,
+          onSite: s.StepType === 'QUESTIONNAIRE' && s.Config?.onSite === true,
+          interview: isInterviewStep(s),
+          labMode: s.StepType === 'EXPERIMENT' && s.Config?.labMode === true,
+          afterReviewSession: s.Config?.afterReviewSession ?? null,
+          optional: s.Config?.optional === true,
           status, scheduledFor: r?.ScheduledFor ?? null, sentAt: r?.SentAt ?? null,
           completedAt: r?.CompletedAt ?? null, completedBy: r?.CompletedBy ?? null,
           // The live link is only useful while the step is waiting for the participant.
@@ -386,7 +575,7 @@ router.post('/:researchId/start-all', async (req, res) => {
     const sql = getDb();
     const pending = await sql`
       SELECT p."Guid", p."ParticipantId" FROM "Participant" p
-      WHERE p."ResearchId" = ${research.Id}
+      WHERE p."ResearchId" = ${research.Id} AND p."ExcludedAt" IS NULL
         AND NOT EXISTS (SELECT 1 FROM "ParticipantProtocolStep" pp WHERE pp."ParticipantGuid" = p."Guid")
       ORDER BY p."ParticipantId" LIMIT ${MAX_START_ALL}
     `;
@@ -490,6 +679,199 @@ router.post('/:researchId/steps/:stepId/send-all', async (req, res) => {
   }
 });
 
+// Laboratory design: the researcher opens one of the participant's two review sessions (the participant is in the lab). Answers with the
+// laptop-local Code Review link to open. 409 TOO_SOON (with unlockAt) before the minimum gap has passed, 409 WAITING_PREVIOUS while the
+// session before it is not finished.
+router.post('/:researchId/participants/:participantId/review-sessions/:sessionId/open', async (req, res) => {
+  try {
+    const research = await protocolResearch(req, res, true);
+    if (!research) return;
+    const sessionId = Number(req.params.sessionId);
+    if (!Number.isInteger(sessionId) || sessionId <= 0) {
+      res.status(400).json({ error: 'Invalid session id' });
+      return;
+    }
+    const sql = getDb();
+    const p = await findParticipant(sql, research.Id, String(req.params.participantId));
+    if (!p) {
+      res.status(404).json({ error: 'Participant not found' });
+      return;
+    }
+    const step = await loadLabStep(sql, research.Id);
+    if (!step) {
+      res.status(400).json({ error: 'NOT_LAB_DESIGN' });
+      return;
+    }
+    if (p.ExcludedAt) {
+      res.status(409).json({ error: 'PARTICIPANT_EXCLUDED' });
+      return;
+    }
+    const r = await openLabSession(sql, { participant: p, step, sessionId, researcherId: req.researcher.id });
+    if (!r.ok) {
+      res.status(r.reason === 'SESSION_NOT_FOUND' ? 404 : 409).json({ error: r.reason, unlockAt: r.unlockAt ?? null, missing: r.missing ?? null });
+      return;
+    }
+    res.json({ ok: true, labUrl: r.labUrl });
+  } catch (err) {
+    console.error('[protocol-progress] open session error:', err);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// Laboratory design: after the baseline the participant waits; the researcher lets them start the review. 409 BASELINE_NOT_DONE while the
+// baseline is still running, 409 NOT_OPENED when the session was never opened.
+router.post('/:researchId/participants/:participantId/review-sessions/:sessionId/release', async (req, res) => {
+  try {
+    const research = await protocolResearch(req, res, true);
+    if (!research) return;
+    const sessionId = Number(req.params.sessionId);
+    if (!Number.isInteger(sessionId) || sessionId <= 0) {
+      res.status(400).json({ error: 'Invalid session id' });
+      return;
+    }
+    const sql = getDb();
+    const p = await findParticipant(sql, research.Id, String(req.params.participantId));
+    if (!p) {
+      res.status(404).json({ error: 'Participant not found' });
+      return;
+    }
+    const step = await loadLabStep(sql, research.Id);
+    if (!step) {
+      res.status(400).json({ error: 'NOT_LAB_DESIGN' });
+      return;
+    }
+    const r = await releaseLabSession(sql, { participant: p, step, sessionId, researcherId: req.researcher.id });
+    if (!r.ok) {
+      res.status(r.reason === 'SESSION_NOT_FOUND' ? 404 : 409).json({ error: r.reason });
+      return;
+    }
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('[protocol-progress] release session error:', err);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// A questionnaire step with "open on site": the researcher opens it for a participant who is present (nothing is e-mailed). Answers with the
+// link to open in a new tab. Only the step the participant is currently on, and only after every earlier step is done.
+router.post('/:researchId/participants/:participantId/steps/:stepId/open-on-site', async (req, res) => {
+  try {
+    const research = await protocolResearch(req, res, true);
+    if (!research) return;
+    const stepId = Number(req.params.stepId);
+    if (!Number.isInteger(stepId) || stepId <= 0) {
+      res.status(400).json({ error: 'Invalid step id' });
+      return;
+    }
+    const sql = getDb();
+    const p = await findParticipant(sql, research.Id, String(req.params.participantId));
+    if (!p) {
+      res.status(404).json({ error: 'Participant not found' });
+      return;
+    }
+    const r = await openStepOnSite(sql, p.Guid, stepId);
+    if (!r.ok) {
+      res.status(r.reason === 'UNKNOWN_STEP' ? 404 : 409).json({ error: r.reason });
+      return;
+    }
+    res.json({ ok: true, url: r.url });
+  } catch (err) {
+    console.error('[protocol-progress] open-on-site error:', err);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// Take an opened session back (opened by mistake). Refused once the baseline recording has started.
+router.delete('/:researchId/participants/:participantId/review-sessions/:sessionId/open', async (req, res) => {
+  try {
+    const research = await protocolResearch(req, res, true);
+    if (!research) return;
+    const sessionId = Number(req.params.sessionId);
+    if (!Number.isInteger(sessionId) || sessionId <= 0) {
+      res.status(400).json({ error: 'Invalid session id' });
+      return;
+    }
+    const sql = getDb();
+    const p = await findParticipant(sql, research.Id, String(req.params.participantId));
+    if (!p) {
+      res.status(404).json({ error: 'Participant not found' });
+      return;
+    }
+    const r = await closeLabSession(sql, { participant: p, sessionId, step: await loadLabStep(sql, research.Id) });
+    if (!r.ok) {
+      res.status(409).json({ error: r.reason });
+      return;
+    }
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('[protocol-progress] close session error:', err);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// Exclude a participant from the study (poor EEG, technical failure, withdrawal) or take the exclusion back. An excluded participant is
+// not counted when groups are filled, cannot have a session opened and is left out of the analysis export.
+// The participant's progress page (opt-in per research): its address to copy, and "send the message again" (body { send: true }).
+router.post('/:researchId/participants/:participantId/portal', async (req, res) => {
+  try {
+    const research = await protocolResearch(req, res, true);
+    if (!research) return;
+    const sql = getDb();
+    const on = (await sql`SELECT "UseProgressPortal" FROM "Research" WHERE "Id" = ${research.Id}`)[0]?.UseProgressPortal === true;
+    if (!on) {
+      res.status(400).json({ error: 'PORTAL_OFF' });
+      return;
+    }
+    const p = await findParticipant(sql, research.Id, String(req.params.participantId));
+    if (!p) {
+      res.status(404).json({ error: 'Participant not found' });
+      return;
+    }
+    const url = portalUrlFor(await ensurePortalToken(sql, p.Guid));
+    if (req.body?.send === true) {
+      const r = await resendPortalMail(sql, p.Guid);
+      res.status(r.ok ? 200 : 409).json({ ok: r.ok, reason: r.reason ?? null, url });
+      return;
+    }
+    res.json({ ok: true, url });
+  } catch (err) {
+    console.error('[protocol-progress] portal error:', err);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+router.put('/:researchId/participants/:participantId/exclusion', async (req, res) => {
+  try {
+    const research = await protocolResearch(req, res, true);
+    if (!research) return;
+    const { excluded, reason } = req.body ?? {};
+    if (typeof excluded !== 'boolean') {
+      res.status(400).json({ error: 'excluded must be true or false' });
+      return;
+    }
+    const why = typeof reason === 'string' ? reason.trim() : '';
+    if (why.length > 300) {
+      res.status(400).json({ error: 'reason is up to 300 characters' });
+      return;
+    }
+    const sql = getDb();
+    const p = await findParticipant(sql, research.Id, String(req.params.participantId));
+    if (!p) {
+      res.status(404).json({ error: 'Participant not found' });
+      return;
+    }
+    if (excluded) {
+      await sql`UPDATE "Participant" SET "ExcludedAt" = COALESCE("ExcludedAt", NOW()), "ExclusionReason" = ${why || null} WHERE "Guid" = ${p.Guid}`;
+    } else {
+      await sql`UPDATE "Participant" SET "ExcludedAt" = NULL, "ExclusionReason" = NULL WHERE "Guid" = ${p.Guid}`;
+    }
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('[protocol-progress] exclusion error:', err);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
 // Mark a step done by hand (e.g. the in-person step) / skip it.
 for (const [action, status] of [['complete', 'COMPLETED'], ['skip', 'SKIPPED']]) {
   router.post(`/:researchId/participants/:participantId/steps/:stepId/${action}`, async (req, res) => {
@@ -520,5 +902,127 @@ for (const [action, status] of [['complete', 'COMPLETED'], ['skip', 'SKIPPED']])
     }
   });
 }
+
+// ---- Interview: the researcher types the participant's answers in during a conversation ---------------------------------------
+// The step is a QUESTIONNAIRE step whose questionnaire has Kind = INTERVIEW (Config.interview). The answers are stored like any
+// questionnaire response, keyed by the item's stable ItemKey; IsDraft stays TRUE until the researcher finishes the interview.
+const MAX_INTERVIEW_ANSWER = 20000;
+
+/** Loads the interview step, its questions and the participant; sends the error answer and returns null when something is off. */
+async function loadInterview(req, res, write) {
+  const research = await protocolResearch(req, res, write);
+  if (!research) return null;
+  const stepId = Number(req.params.stepId);
+  if (!Number.isInteger(stepId) || stepId <= 0) {
+    res.status(400).json({ error: 'Invalid step id' });
+    return null;
+  }
+  const sql = getDb();
+  const p = await findParticipant(sql, research.Id, String(req.params.participantId));
+  if (!p) {
+    res.status(404).json({ error: 'Participant not found' });
+    return null;
+  }
+  const step = (await sql`
+    SELECT "Id","TitleSr","TitleEn","QuestionnaireId","Config" FROM "ResearchProtocolStep"
+    WHERE "Id" = ${stepId} AND "ResearchId" = ${research.Id} LIMIT 1`)[0];
+  if (!step) {
+    res.status(404).json({ error: 'Step not found' });
+    return null;
+  }
+  if (step.Config?.interview !== true || step.QuestionnaireId == null) {
+    res.status(400).json({ error: 'NOT_INTERVIEW_STEP' });
+    return null;
+  }
+  const questionnaire = (await sql`SELECT "Id","TitleSr","TitleEn" FROM "Questionnaire" WHERE "Id" = ${step.QuestionnaireId} LIMIT 1`)[0];
+  const items = await sql`
+    SELECT "ItemKey","ItemType","PromptSr","PromptEn" FROM "QuestionnaireItem"
+    WHERE "QuestionnaireId" = ${step.QuestionnaireId} ORDER BY "SortOrder"`;
+  return { sql, research, participant: p, step, questionnaire, items };
+}
+
+router.get('/:researchId/participants/:participantId/steps/:stepId/interview', async (req, res) => {
+  try {
+    const ctx = await loadInterview(req, res, false);
+    if (!ctx) return;
+    const { sql, participant: p, step } = ctx;
+    const response = (await sql`
+      SELECT "Answers","IsDraft","SubmittedAt" FROM "QuestionnaireResponse" WHERE "ParticipantGuid" = ${p.Guid} AND "StepId" = ${step.Id} LIMIT 1`)[0];
+    const progress = (await sql`SELECT "Status" FROM "ParticipantProtocolStep" WHERE "ParticipantGuid" = ${p.Guid} AND "StepId" = ${step.Id} LIMIT 1`)[0];
+    const answers = {};
+    for (const [key, a] of Object.entries(response?.Answers ?? {})) if (typeof a?.value === 'string') answers[key] = a.value;
+    res.json({
+      stepId: step.Id, stepTitleSr: step.TitleSr, stepTitleEn: step.TitleEn,
+      titleSr: ctx.questionnaire.TitleSr, titleEn: ctx.questionnaire.TitleEn,
+      items: ctx.items.map((i) => ({ itemKey: i.ItemKey, itemType: i.ItemType, promptSr: i.PromptSr, promptEn: i.PromptEn })),
+      answers,
+      exists: !!response,
+      isDraft: response ? response.IsDraft === true : null,
+      savedAt: response?.SubmittedAt ?? null,
+      status: progress?.Status ?? 'NOT_REACHED',
+    });
+  } catch (err) {
+    console.error('[protocol-progress] interview get error:', err);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+router.put('/:researchId/participants/:participantId/steps/:stepId/interview', async (req, res) => {
+  try {
+    const ctx = await loadInterview(req, res, true);
+    if (!ctx) return;
+    const { sql, participant: p, step } = ctx;
+    if (p.ExcludedAt) {
+      res.status(409).json({ error: 'EXCLUDED' });
+      return;
+    }
+    const started = await sql`SELECT 1 FROM "ParticipantProtocolStep" WHERE "ParticipantGuid" = ${p.Guid} LIMIT 1`;
+    if (!started.length) {
+      res.status(409).json({ error: 'NOT_STARTED' });
+      return;
+    }
+    const raw = req.body?.answers;
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      res.status(400).json({ error: 'answers must be an object' });
+      return;
+    }
+    const questions = new Set(ctx.items.filter((i) => i.ItemType === 'TEXT').map((i) => i.ItemKey));
+    const answers = {};
+    for (const [key, text] of Object.entries(raw)) {
+      if (!questions.has(key)) {
+        res.status(400).json({ error: 'UNKNOWN_ITEM', itemKey: key });
+        return;
+      }
+      if (typeof text !== 'string') {
+        res.status(400).json({ error: 'Each answer must be text' });
+        return;
+      }
+      if (text.length > MAX_INTERVIEW_ANSWER) {
+        res.status(400).json({ error: 'ANSWER_TOO_LONG', itemKey: key });
+        return;
+      }
+      // Whitespace-only is the same as no answer; the text itself is kept exactly as typed (line breaks matter in a transcript).
+      if (text.trim()) answers[key] = { value: text };
+    }
+    const complete = req.body?.complete === true;
+    const language = p.Language === 'en' ? 'en' : 'sr';
+    // Once an interview is finished it stays finished (editing the transcript afterwards does not turn it back into a draft).
+    await sql`
+      INSERT INTO "QuestionnaireResponse" ("ParticipantGuid","StepId","QuestionnaireId","Language","Answers","IsDraft","SubmittedAt")
+      VALUES (${p.Guid}, ${step.Id}, ${step.QuestionnaireId}, ${language}, ${JSON.stringify(answers)}::jsonb, ${!complete}, NOW())
+      ON CONFLICT ("ParticipantGuid","StepId") DO UPDATE
+        SET "Answers" = EXCLUDED."Answers", "IsDraft" = "QuestionnaireResponse"."IsDraft" AND EXCLUDED."IsDraft", "SubmittedAt" = NOW()
+    `;
+    let engine = null;
+    if (complete) {
+      const status = (await sql`SELECT "Status" FROM "ParticipantProtocolStep" WHERE "ParticipantGuid" = ${p.Guid} AND "StepId" = ${step.Id} LIMIT 1`)[0]?.Status;
+      if (status !== 'COMPLETED') engine = mapEngine(await markStep(sql, p.Guid, step.Id, 'COMPLETED', req.researcher.id));
+    }
+    res.json({ ok: true, complete, engine });
+  } catch (err) {
+    console.error('[protocol-progress] interview save error:', err);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
 
 export default router;

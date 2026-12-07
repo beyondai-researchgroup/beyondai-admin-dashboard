@@ -8,16 +8,19 @@ import { DesignTypeSectionComponent } from './design-type-section.component';
 import { DesignWarningsComponent } from './design-warnings.component';
 import { GroupsSectionComponent } from './groups-section.component';
 import { TasksSectionComponent } from './tasks-section.component';
+import { QuestionSectionComponent } from './question-section.component';
+import { SamplingSectionComponent } from './sampling-section.component';
+import { ThreatsSectionComponent } from './threats-section.component';
 import { ResearchDesignStore } from './research-design-store.service';
 import { VariablesSectionComponent } from './variables-section.component';
 
-/** "Nacrt istraživanja": the study type, variables and participant groups of the selected PROTOCOL research. */
+/** "Nacrt istraživanja": question and hypotheses, variables, the design, sample and groups, and threats of the selected PROTOCOL research (ESI lecture order). */
 @Component({
   selector: 'app-research-design-page',
   standalone: true,
   imports: [
     TranslateModule, LoadingSpinnerComponent, DesignTypeSectionComponent, VariablesSectionComponent,
-    GroupsSectionComponent, TasksSectionComponent, DesignWarningsComponent,
+    GroupsSectionComponent, TasksSectionComponent, DesignWarningsComponent, QuestionSectionComponent, SamplingSectionComponent, ThreatsSectionComponent,
   ],
   templateUrl: './research-design-page.component.html',
   styleUrl: './research-design-page.component.scss',

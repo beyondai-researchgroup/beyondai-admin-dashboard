@@ -8,6 +8,152 @@
 } @else if (error()) {
   <p class="field-error">{{ 'COMMON.LOAD_ERROR' | translate }}</p>
 } @else {
+  @if (isProtocol()) {
+    @if (protocolStats(); as ps) {
+      <div class="stat-grid">
+        <div class="stat-card">
+          <div class="stat-card__icon">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+          </div>
+          <div class="stat-card__label">{{ 'OVERVIEW.STAT_PARTICIPANTS' | translate }}</div>
+          <div class="stat-card__value">{{ ps.participants.total }}</div>
+          <div class="stat-card__sub">{{ 'OVERVIEW.P_PARTICIPANTS_SUB' | translate: { started: ps.participants.started, finished: ps.participants.finished } }}</div>
+        </div>
+
+        @if (ps.work; as w) {
+          <div class="stat-card">
+            <div class="stat-card__icon">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+            </div>
+            <div class="stat-card__label">{{ 'OVERVIEW.P_WORKING' | translate }}</div>
+            <div class="stat-card__value">{{ w.working }}</div>
+            <div class="stat-card__sub">{{ 'OVERVIEW.P_WORKING_SUB' | translate: { started: w.working + w.submitted + w.timedOut, notOpened: w.notOpened } }}</div>
+          </div>
+
+          <div class="stat-card">
+            <div class="stat-card__icon">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
+            </div>
+            <div class="stat-card__label">{{ 'OVERVIEW.P_SUBMITTED' | translate }}</div>
+            <div class="stat-card__value">{{ w.submitted + w.timedOut }}</div>
+            <div class="stat-card__sub">{{ 'OVERVIEW.P_SUBMITTED_SUB' | translate: { timedOut: w.timedOut } }}</div>
+          </div>
+
+          @if (w.avgDurationMin != null) {
+            <div class="stat-card">
+              <div class="stat-card__icon">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 22h14"/><path d="M5 2h14"/><path d="M17 22v-4.17a2 2 0 0 0-.59-1.42L12 12l-4.41 4.41A2 2 0 0 0 7 17.83V22"/><path d="M7 2v4.17a2 2 0 0 0 .59 1.42L12 12l4.41-4.41A2 2 0 0 0 17 6.17V2"/></svg>
+              </div>
+              <div class="stat-card__label">{{ 'OVERVIEW.P_AVG_TIME' | translate }}</div>
+              <div class="stat-card__value">{{ w.avgDurationMin }} min</div>
+              <div class="stat-card__sub">{{ 'OVERVIEW.P_AVG_TIME_SUB' | translate: { median: w.medianDurationMin, min: w.minDurationMin, max: w.maxDurationMin } }}</div>
+            </div>
+          }
+
+          @if (w.sheets; as sh) {
+            @if (sh.avgRows != null) {
+              <div class="stat-card">
+                <div class="stat-card__icon">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="3" y1="15" x2="21" y2="15"/><line x1="9" y1="3" x2="9" y2="21"/></svg>
+                </div>
+                <div class="stat-card__label">{{ 'OVERVIEW.P_ROWS' | translate }}</div>
+                <div class="stat-card__value">{{ sh.avgRows }}</div>
+                <div class="stat-card__sub">{{ 'OVERVIEW.P_ROWS_SUB' | translate: { n: sh.withRows, max: sh.maxRows } }}</div>
+              </div>
+            }
+          }
+        }
+
+        @if (coding(); as c) {
+          <div class="stat-card">
+            <div class="stat-card__icon">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+            </div>
+            <div class="stat-card__label">{{ 'OVERVIEW.P_CODE_RUNS' | translate }}</div>
+            <div class="stat-card__value">{{ c.avgRuns ?? '-' }}</div>
+            <div class="stat-card__sub">{{ 'OVERVIEW.P_CODE_RUNS_SUB' | translate: { errors: c.avgCompileErrors ?? 0, pastes: c.avgPastes ?? 0 } }}</div>
+          </div>
+        }
+
+        @if (ps.demographics; as d) {
+          <div class="stat-card">
+            <div class="stat-card__icon">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+            </div>
+            <div class="stat-card__label">{{ 'OVERVIEW.P_DEMOGRAPHICS' | translate }}</div>
+            <div class="stat-card__value">{{ d.completed }}</div>
+            <div class="stat-card__sub">{{ 'OVERVIEW.P_DEMOGRAPHICS_SUB' | translate: { total: ps.participants.total } }}</div>
+          </div>
+        }
+      </div>
+
+      @if (!ps.participants.total) {
+        <div class="empty-state">{{ 'OVERVIEW.P_EMPTY' | translate }}</div>
+      } @else {
+        <div class="chart-grid">
+          @if (funnelLabels().length) {
+            <div class="chart-card chart-card--large">
+              <div class="chart-card__title">{{ 'OVERVIEW.P_CHART_FUNNEL_TITLE' | translate }}</div>
+              <p class="chart-card__subtitle">{{ 'OVERVIEW.P_CHART_FUNNEL_SUBTITLE' | translate }}</p>
+              <div class="chart-card__canvas-wrap">
+                <app-bar-chart [labels]="funnelLabels()" [datasets]="funnelDatasets()" [horizontal]="true"></app-bar-chart>
+              </div>
+            </div>
+          }
+
+          @if (workByGroupLabels().length) {
+            <div class="chart-card chart-card--large">
+              <div class="chart-card__title">{{ 'OVERVIEW.P_CHART_WORK_TITLE' | translate }}</div>
+              <p class="chart-card__subtitle">{{ 'OVERVIEW.P_CHART_WORK_SUBTITLE' | translate }}</p>
+              <div class="chart-card__canvas-wrap">
+                <app-bar-chart [labels]="workByGroupLabels()" [datasets]="workByGroupDatasets()"></app-bar-chart>
+              </div>
+            </div>
+          }
+
+          @if (durationByGroupLabels().length) {
+            <div class="chart-card">
+              <div class="chart-card__title">{{ 'OVERVIEW.P_CHART_DURATION_GROUP_TITLE' | translate }}</div>
+              <p class="chart-card__subtitle">{{ 'OVERVIEW.P_CHART_DURATION_SUBTITLE' | translate }}</p>
+              <div class="chart-card__canvas-wrap">
+                <app-bar-chart [labels]="durationByGroupLabels()" [datasets]="durationByGroupDatasets()"></app-bar-chart>
+              </div>
+            </div>
+          }
+
+          @if (durationByTaskLabels().length) {
+            <div class="chart-card">
+              <div class="chart-card__title">{{ 'OVERVIEW.P_CHART_DURATION_TASK_TITLE' | translate }}</div>
+              <p class="chart-card__subtitle">{{ 'OVERVIEW.P_CHART_DURATION_SUBTITLE' | translate }}</p>
+              <div class="chart-card__canvas-wrap">
+                <app-bar-chart [labels]="durationByTaskLabels()" [datasets]="durationByTaskDatasets()"></app-bar-chart>
+              </div>
+            </div>
+          }
+
+          @if (codingLabels().length) {
+            <div class="chart-card">
+              <div class="chart-card__title">{{ 'OVERVIEW.P_CHART_CODE_ACTIVITY_TITLE' | translate }}</div>
+              <p class="chart-card__subtitle">{{ 'OVERVIEW.P_CHART_CODE_ACTIVITY_SUBTITLE' | translate }}</p>
+              <div class="chart-card__canvas-wrap">
+                <app-bar-chart [labels]="codingLabels()" [datasets]="codingActivityDatasets()"></app-bar-chart>
+              </div>
+            </div>
+          }
+
+          @for (q of questionnaireCharts(); track q.id) {
+            <div class="chart-card">
+              <div class="chart-card__title">{{ q.title }}</div>
+              <p class="chart-card__subtitle">{{ 'OVERVIEW.P_CHART_QUESTIONNAIRE_SUBTITLE' | translate: { n: q.n } }}</p>
+              <div class="chart-card__canvas-wrap">
+                <app-bar-chart [labels]="q.labels" [datasets]="q.datasets"></app-bar-chart>
+              </div>
+            </div>
+          }
+        </div>
+      }
+    }
+  } @else {
   <div class="stat-grid">
     <div class="stat-card">
       <div class="stat-card__icon">
@@ -117,6 +263,7 @@
         </div>
       }
     </div>
+  }
   }
 }
 

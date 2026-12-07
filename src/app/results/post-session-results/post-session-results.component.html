@@ -1,0 +1,125 @@
+@if (loading() && !data()) {
+  <app-loading-spinner></app-loading-spinner>
+} @else if (loadError()) {
+  <div class="empty-state">{{ 'COMMON.LOAD_ERROR' | translate }}</div>
+} @else {
+@if (data(); as d) {
+  <p class="field-hint">{{ 'POST_SESSION_RESULTS.HINT' | translate }}</p>
+
+  <div class="filter-row" data-testid="ps-filters">
+    <div class="filter-field">
+      <label>{{ 'POST_SESSION_RESULTS.PR_LABEL' | translate }}</label>
+      <app-select [options]="prOptions()" [value]="prFilter() ?? 0" (valueChange)="onPrChange($event)"></app-select>
+    </div>
+    <div class="filter-field">
+      <label>{{ 'POST_SESSION_RESULTS.MODE_LABEL' | translate }}</label>
+      <app-select [options]="modeOptions()" [value]="modeFilter() ?? ''" (valueChange)="onModeChange($event)"></app-select>
+    </div>
+    <div class="filter-actions">
+      @if (filtered()) {
+        <button type="button" class="btn-ghost btn-ghost--small" data-testid="ps-clear" (click)="clearFilters()">{{ 'POST_SESSION_RESULTS.CLEAR' | translate }}</button>
+      }
+      <button type="button" class="btn-ghost" data-testid="ps-export" [disabled]="exporting() || !d.filteredTotal" (click)="exportCsv()">
+        {{ (exporting() ? 'RESULTS_QUESTIONNAIRES.EXPORT_SAVING' : 'RESULTS_QUESTIONNAIRES.EXPORT_CSV') | translate }}
+      </button>
+    </div>
+  </div>
+  @if (exportError()) {
+    <p class="field-error">{{ 'RESULTS_QUESTIONNAIRES.EXPORT_ERROR' | translate }}</p>
+  }
+
+  <p class="ps-count" data-testid="ps-count">
+    {{ 'POST_SESSION_RESULTS.SHOWING' | translate: { shown: d.filteredTotal, total: d.total } }}
+  </p>
+
+  @if (!d.filteredTotal) {
+    <div class="empty-state">{{ (d.total ? 'POST_SESSION_RESULTS.NO_MATCH' : 'RESULTS_QUESTIONNAIRES.NO_RESPONSES') | translate }}</div>
+  } @else {
+    @for (block of d.summary; track block.version) {
+      <div class="card summary-card" [attr.data-version]="block.version">
+        <h3 class="form-heading">
+          {{ 'POST_SESSION_RESULTS.SUMMARY' | translate }}
+          <span class="tag">{{ 'POST_SESSION_RESULTS.VERSION_' + block.version | translate }}, n = {{ block.n }}</span>
+        </h3>
+        <div class="table-wrap table-wrap--small">
+          <table class="data-table data-table--compact">
+            <thead>
+              <tr>
+                <th>{{ 'POST_SESSION_RESULTS.QUESTION' | translate }}</th>
+                <th>{{ 'RESULTS_QUESTIONNAIRES.N' | translate }}</th>
+                <th>{{ 'RESULTS_QUESTIONNAIRES.MEAN' | translate }}</th>
+                <th>{{ 'RESULTS_QUESTIONNAIRES.SD' | translate }}</th>
+                <th>{{ 'RESULTS_QUESTIONNAIRES.MIN' | translate }}</th>
+                <th>{{ 'RESULTS_QUESTIONNAIRES.MAX' | translate }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (q of block.questions; track q.key) {
+                <tr>
+                  <td class="wrap">{{ qTitle(q.key, block.version) }}</td>
+                  <td>{{ q.n }}</td>
+                  <td><strong>{{ q.mean ?? '-' }}</strong></td>
+                  <td>{{ q.sd ?? '-' }}</td>
+                  <td>{{ q.min ?? '-' }}</td>
+                  <td>{{ q.max ?? '-' }}</td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+        @if (block.mostImportant.length) {
+          <p class="field-hint most-important">
+            {{ 'POST_SESSION_RESULTS.Q_q4_main' | translate }}:
+            @for (m of block.mostImportant; track m.code) {
+              <span class="tag tag--plain">{{ mainLabelOf(m.code) }}: {{ m.count }}</span>
+            }
+          </p>
+        }
+      </div>
+    }
+
+    <div class="table-wrap">
+      <table class="data-table" data-testid="ps-table">
+        <thead>
+          <tr>
+            <th>{{ 'PARTICIPANTS.COL_ID' | translate }}</th>
+            @if (hasCode()) { <th>{{ 'CODES.COL' | translate }}</th> }
+            @if (hasGroup()) { <th>{{ 'PROTOCOL_PROGRESS.COL_GROUP' | translate }}</th> }
+            <th class="accent-col">{{ 'POST_SESSION_RESULTS.COL_PR' | translate }}</th>
+            <th class="accent-col">{{ 'POST_SESSION_RESULTS.COL_MODE' | translate }}</th>
+            <th>{{ 'RESULTS_QUESTIONNAIRES.COL_SUBMITTED_AT' | translate }}</th>
+            @for (k of numericColumns(); track k) {
+              <th [title]="qTitle(k)">{{ qTitle(k) }}</th>
+            }
+            @if (hasMain()) { <th>{{ 'POST_SESSION_RESULTS.Q_q4_main' | translate }}</th> }
+            @if (hasComment()) { <th>{{ 'POST_SESSION_RESULTS.COL_COMMENT' | translate }}</th> }
+            <th></th>
+          </tr>
+        </thead>
+        <tbody>
+          @for (row of d.responses; track row.participantId + '-' + row.sessionId) {
+            <tr [attr.data-pr]="row.prConfigId" [attr.data-mode]="row.mode">
+              <td>{{ row.participantId }}</td>
+              @if (hasCode()) { <td>{{ row.participantCode ?? '-' }}</td> }
+              @if (hasGroup()) { <td>{{ row.groupName ?? '-' }}</td> }
+              <td class="accent-col"><span class="pr-chip">{{ row.prLabel ?? '-' }}</span></td>
+              <td class="accent-col"><span [class]="'mode-chip mode-chip--' + row.mode">{{ modeLabel(row) }}</span></td>
+              <td>{{ row.submittedAt | date: 'dd.MM.yyyy. HH:mm' }}</td>
+              @for (k of numericColumns(); track k) {
+                <td class="num">{{ row.answers[k] ?? '-' }}</td>
+              }
+              @if (hasMain()) { <td class="wrap">{{ mainLabel(row) }}</td> }
+              @if (hasComment()) { <td class="wrap" [title]="'' + (row.answers['q5'] ?? '')">{{ row.answers['q5'] ?? '-' }}</td> }
+              <td><button type="button" class="btn-ghost btn-ghost--small" (click)="detail.set(row)">{{ 'POST_SESSION_RESULTS.SHOW_ANSWERS' | translate }}</button></td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    </div>
+  }
+
+  @if (detail(); as row) {
+    <app-post-session-answers-modal [sessionId]="row.sessionId" [answers]="row.answers" (close)="detail.set(null)"></app-post-session-answers-modal>
+  }
+}
+}

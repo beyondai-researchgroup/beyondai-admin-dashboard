@@ -22,6 +22,9 @@ const COPY = {
     windowBoth: 'Napomena: zadatak se otvara {opens}, a dostupan je do {closes}. Link možete otvoriti i ranije, ali zadatak počinje da radi tek kada nastupi to vreme.',
     windowOpens: 'Napomena: zadatak se otvara {opens}. Link možete otvoriti i ranije, ali zadatak počinje da radi tek kada nastupi to vreme.',
     windowCloses: 'Napomena: zadatak je dostupan do {closes}.',
+    introMany: 'Molimo Vas da završite korake istraživanja pomoću dugmadi ispod.',
+    watchVideo: 'Pogledaj video',
+    downloadPdf: 'Preuzmi PDF',
   },
   en: {
     subjectStep: 'Next step in the research',
@@ -37,6 +40,9 @@ const COPY = {
     windowBoth: 'Note: the task opens {opens} and is available until {closes}. You can open the link earlier, but the task only starts working once that time comes.',
     windowOpens: 'Note: the task opens {opens}. You can open the link earlier, but the task only starts working once that time comes.',
     windowCloses: 'Note: the task is available until {closes}.',
+    introMany: 'Please complete the steps of the research using the buttons below.',
+    watchVideo: 'Watch the video',
+    downloadPdf: 'Download the PDF',
   },
 };
 
@@ -51,12 +57,17 @@ const KIND_COPY = {
     TASK: { subject: 'Link do Vašeg zadatka', preheader: 'Vaš lični link do zadatka.', heading: 'Vaš zadatak', intro: 'Zadatak možete započeti pomoću dugmeta ispod.', button: 'Otvori zadatak' },
     QUESTIONNAIRE: { subject: 'Upitnik u okviru istraživanja', preheader: 'Vaš lični link do upitnika.', heading: 'Upitnik', intro: 'Molimo Vas da popunite upitnik pomoću dugmeta ispod.', button: 'Otvori upitnik' },
     DEMOGRAPHIC: { subject: 'Demografski upitnik', preheader: 'Vaš lični link do demografskog upitnika.', heading: 'Demografski upitnik', intro: 'Molimo Vas da popunite demografski upitnik pomoću dugmeta ispod.', button: 'Otvori upitnik' },
+    BOOKING: { subject: 'Zakazivanje termina', preheader: 'Vaš lični link za izbor termina.', heading: 'Izbor termina', intro: 'Molimo Vas da izaberete termin koji Vam odgovara pomoću dugmeta ispod. Potvrdu rezervacije dobićete mejlom.', button: 'Izaberi termin' },
+    // The participant's own page of steps (opt-in per research): the one mail after consent, every later step is opened from that page.
+    PORTAL: { subject: 'Hvala na saglasnosti: Vaši sledeći koraci', preheader: 'Vaša lična stranica sa koracima istraživanja.', heading: 'Hvala Vam!', intro: 'Hvala što ste pristali da učestvujete. O sledećim koracima se informišete klikom na dugme ispod: tamo ćete videti pregled svih koraka istraživanja i na kom ste mestu.', button: 'Pogledaj sledeće korake', note: 'Sačuvajte ovaj mejl: dugme iznad uvek otvara Vašu stranicu sa koracima, pa se kroz istraživanje možete vraćati na nju. Dalje poruke Vam, po pravilu, nećemo slati.' },
   },
   en: {
     CONSENT: { subject: 'Informed consent to take part in the research', preheader: 'Your personal link to the informed consent.', heading: 'Informed consent', intro: 'Please read the information about the research and give your informed consent using the button below.', button: 'Open the informed consent' },
     TASK: { subject: 'The link to your task', preheader: 'Your personal link to the task.', heading: 'Your task', intro: 'You can start the task using the button below.', button: 'Open the task' },
     QUESTIONNAIRE: { subject: 'A questionnaire for the research', preheader: 'Your personal link to the questionnaire.', heading: 'Questionnaire', intro: 'Please fill in the questionnaire using the button below.', button: 'Open the questionnaire' },
     DEMOGRAPHIC: { subject: 'Demographic questionnaire', preheader: 'Your personal link to the demographic questionnaire.', heading: 'Demographic questionnaire', intro: 'Please fill in the demographic questionnaire using the button below.', button: 'Open the questionnaire' },
+    BOOKING: { subject: 'Book your time slot', preheader: 'Your personal link to choose a time slot.', heading: 'Choose a time slot', intro: 'Please choose a time slot that suits you using the button below. You will receive a confirmation by email.', button: 'Choose a time slot' },
+    PORTAL: { subject: 'Thank you for your consent: your next steps', preheader: 'Your personal page with the steps of the research.', heading: 'Thank you!', intro: 'Thank you for agreeing to take part. You will find out about the next steps by clicking the button below: there you will see all the steps of the research and where you are.', button: 'See the next steps', note: 'Keep this email: the button above always opens your page of steps, so you can come back to it throughout the research. As a rule, we will not send you further messages.' },
   },
 };
 
@@ -87,29 +98,46 @@ function noteFor(t, lang, window) {
  *   `url` present = a "next step" email with a button; absent = a plain message email.
  * @returns {{ subject: string, html: string }}
  */
-export function buildProtocolStepEmail(lang, { url, message, senderName, hideContact = false, window = null, kind = null }) {
+export function buildProtocolStepEmail(lang, { url, message, senderName, hideContact = false, window = null, kind = null, links = null, extraLinks = null, sections = null }) {
   const base = COPY[lang] ?? COPY.sr;
-  const named = url ? (KIND_COPY[lang] ?? KIND_COPY.sr)[kind] : null;
+  // Several steps in one mail: `links` = [{label, url}] primary buttons (one per step), `extraLinks` = secondary buttons (video, PDF).
+  const hasSections = Array.isArray(sections) && sections.length > 0;
+  const buttons = hasSections ? sections.flatMap((x) => x.buttons) : Array.isArray(links) && links.length ? links : url ? [{ label: null, url }] : [];
+  const named = url && !links && !hasSections ? (KIND_COPY[lang] ?? KIND_COPY.sr)[kind] : null;
   // The named wording replaces the generic one for this step only (subject, preheader, heading, intro and the button).
   const t = named
     ? { ...base, subjectStep: named.subject, preheaderStep: named.preheader, headingStep: named.heading, introStep: named.intro, buttonText: named.button }
     : base;
+  const kindNote = named?.note ?? null;
   const brand = escapeHtml(senderName?.trim() || DEFAULT_SENDER_NAME);
-  const hasButton = !!url;
+  const hasButton = buttons.length > 0;
   const messageHtml = message && message.trim()
     ? `<p style="margin:0 0 24px;font-size:15px;line-height:1.6;color:#374151;white-space:pre-line;">${escapeHtml(message.trim())}</p>`
     : '';
-  const intro = hasButton ? `<p style="margin:0 0 20px;font-size:15px;line-height:1.6;color:#374151;">${t.introStep}</p>` : '';
-  const button = hasButton
+  const intro = hasButton && !hasSections ? `<p style="margin:0 0 20px;font-size:15px;line-height:1.6;color:#374151;">${buttons.length > 1 ? t.introMany : t.introStep}</p>` : '';
+  const primary = buttons.map((b) => `
+                  <a href="${escapeHtml(b.url)}" style="display:block;background:#16a34a;color:#ffffff;text-decoration:none;font-weight:700;font-size:14px;padding:12px 24px;border-radius:8px;margin:0 0 10px;text-align:center;">${b.label ? escapeHtml(b.label) : t.buttonText}</a>`).join('');
+  const secondary = (extraLinks ?? []).map((b) => `
+                  <a href="${escapeHtml(b.url)}" style="display:block;background:#ffffff;color:#16a34a;text-decoration:none;font-weight:600;font-size:14px;padding:10px 24px;border-radius:8px;margin:0 0 10px;text-align:center;border:1px solid #16a34a;">${escapeHtml(b.label === 'video' ? t.watchVideo : b.label === 'pdf' ? t.downloadPdf : b.label)}</a>`).join('');
+  const sectionHtml = hasSections ? sections.map((sec, i) => `
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-bottom:18px;">
+              <tr>
+                <td style="padding:16px 16px 6px;background:#eaf2ec;border-radius:8px;">
+                  ${sec.text ? `<p style="margin:0 0 14px;font-size:15px;line-height:1.6;color:#374151;white-space:pre-line;">${escapeHtml(sec.text)}</p>` : ''}${sec.buttons.map((b) => `
+                  <a href="${escapeHtml(b.url)}" style="display:block;background:#16a34a;color:#ffffff;text-decoration:none;font-weight:700;font-size:14px;padding:12px 24px;border-radius:8px;margin:0 0 10px;text-align:center;">${escapeHtml(b.label ?? t.buttonText)}</a>`).join('')}
+                </td>
+              </tr>
+            </table>`).join('') + `
+            <p style="margin:16px 0 0;font-size:13px;line-height:1.6;color:#6b7280;">${escapeHtml(noteFor(t, lang, window))}</p>` : '';
+  const button = hasSections ? sectionHtml : hasButton
     ? `
             <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-bottom:16px;">
               <tr>
-                <td style="padding:16px;background:#eaf2ec;border-radius:8px;">
-                  <a href="${escapeHtml(url)}" style="display:inline-block;background:#16a34a;color:#ffffff;text-decoration:none;font-weight:700;font-size:14px;padding:12px 24px;border-radius:8px;">${t.buttonText}</a>
+                <td style="padding:16px 16px 6px;background:#eaf2ec;border-radius:8px;">${primary}${secondary}
                 </td>
               </tr>
             </table>
-            <p style="margin:16px 0 0;font-size:13px;line-height:1.6;color:#6b7280;">${escapeHtml(noteFor(t, lang, window))}</p>`
+            <p style="margin:16px 0 0;font-size:13px;line-height:1.6;color:#6b7280;">${escapeHtml(kindNote ?? noteFor(t, lang, window))}</p>`
     : '';
   const html = `
 <!doctype html>

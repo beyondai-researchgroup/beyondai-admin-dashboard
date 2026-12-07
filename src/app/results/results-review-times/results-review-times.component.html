@@ -1,0 +1,91 @@
+<div class="results-header">
+  <h2>{{ 'NAV.RESULTS_REVIEW_TIMES' | translate }}</h2>
+  @if (data()?.rows?.length) {
+    <button class="btn-ghost" type="button" data-testid="review-times-export" [disabled]="exporting()" (click)="exportCsv()">
+      {{ 'REVIEW_TIMES.EXPORT_CSV' | translate }}
+    </button>
+  }
+</div>
+<p class="field-hint intro">{{ 'REVIEW_TIMES.INTRO' | translate }}</p>
+
+@if (loading()) {
+  <app-loading-spinner></app-loading-spinner>
+} @else if (loadError()) {
+  <p class="field-error">{{ 'COMMON.LOAD_ERROR' | translate }}</p>
+} @else if (!data()?.rows?.length) {
+  <div class="empty-state">{{ 'REVIEW_TIMES.EMPTY' | translate }}</div>
+} @else {
+  @if (data(); as d) {
+    <div class="summary-grid" data-testid="review-times-summary">
+      <div class="summary-card">
+        <h3>{{ 'REVIEW_TIMES.ALL' | translate }}</h3>
+        <p class="big">{{ d.summary.overall.median != null ? (d.summary.overall.median | number: '1.0-1') : '-' }} <span>{{ 'REVIEW_TIMES.MIN' | translate }}</span></p>
+        <p class="small">{{ 'REVIEW_TIMES.MEDIAN' | translate }}</p>
+        <dl>
+          <dt>{{ 'REVIEW_TIMES.N' | translate }}</dt><dd>{{ d.summary.overall.n }} / {{ d.summary.pairs }}</dd>
+          <dt>{{ 'REVIEW_TIMES.MEAN' | translate }}</dt><dd>{{ d.summary.overall.mean != null ? (d.summary.overall.mean | number: '1.0-1') : '-' }}</dd>
+          <dt>{{ 'REVIEW_TIMES.P90' | translate }}</dt><dd>{{ d.summary.overall.p90 != null ? (d.summary.overall.p90 | number: '1.0-1') : '-' }}</dd>
+          <dt>{{ 'REVIEW_TIMES.MIN_MAX' | translate }}</dt>
+          <dd>{{ d.summary.overall.min != null ? (d.summary.overall.min | number: '1.0-1') : '-' }} / {{ d.summary.overall.max != null ? (d.summary.overall.max | number: '1.0-1') : '-' }}</dd>
+        </dl>
+      </div>
+      @for (m of modes(); track m) {
+        <div class="summary-card" [attr.data-testid]="'review-times-mode-' + m">
+          <h3>{{ 'PROTOCOL.REVIEW_MODE_SHORT.' + m | translate }}</h3>
+          <p class="big">{{ modeSummary(m)?.median != null ? (modeSummary(m)!.median | number: '1.0-1') : '-' }} <span>{{ 'REVIEW_TIMES.MIN' | translate }}</span></p>
+          <p class="small">{{ 'REVIEW_TIMES.MEDIAN' | translate }}</p>
+          <dl>
+            <dt>{{ 'REVIEW_TIMES.N' | translate }}</dt><dd>{{ modeSummary(m)?.n }}</dd>
+            <dt>{{ 'REVIEW_TIMES.MEAN' | translate }}</dt><dd>{{ modeSummary(m)?.mean != null ? (modeSummary(m)!.mean | number: '1.0-1') : '-' }}</dd>
+            <dt>{{ 'REVIEW_TIMES.P90' | translate }}</dt><dd>{{ modeSummary(m)?.p90 != null ? (modeSummary(m)!.p90 | number: '1.0-1') : '-' }}</dd>
+            <dt>{{ 'REVIEW_TIMES.MIN_MAX' | translate }}</dt>
+            <dd>{{ modeSummary(m)?.min != null ? (modeSummary(m)!.min | number: '1.0-1') : '-' }} / {{ modeSummary(m)?.max != null ? (modeSummary(m)!.max | number: '1.0-1') : '-' }}</dd>
+          </dl>
+        </div>
+      }
+    </div>
+    @if (d.summary.interrupted) {
+      <p class="field-hint warn" data-testid="review-times-interrupted">{{ 'REVIEW_TIMES.INTERRUPTED_NOTE' | translate: { n: d.summary.interrupted } }}</p>
+    }
+
+    <div class="table-wrap">
+      <table class="data-table" data-testid="review-times-table">
+        <thead>
+          <tr>
+            <th>{{ 'PARTICIPANTS.COL_ID' | translate }}</th>
+            <th>#</th>
+            <th>{{ 'REVIEW_TIMES.COL_PR' | translate }}</th>
+            <th>{{ 'REVIEW_TIMES.COL_MODE' | translate }}</th>
+            <th>{{ 'REVIEW_TIMES.COL_OPENED' | translate }}</th>
+            <th>{{ 'REVIEW_TIMES.COL_DECIDED' | translate }}</th>
+            <th>{{ 'REVIEW_TIMES.COL_MINUTES' | translate }}</th>
+            <th>{{ 'REVIEW_TIMES.COL_DECISION' | translate }}</th>
+            <th>{{ 'REVIEW_TIMES.COL_COMMENT' | translate }}</th>
+          </tr>
+        </thead>
+        <tbody>
+          @for (r of d.rows; track r.participantId + ':' + r.position) {
+            <tr [class.row-open]="!r.finished">
+              <td>{{ r.participantId }}</td>
+              <td>{{ r.position }}</td>
+              <td>{{ r.pr ?? '-' }}</td>
+              <td>{{ 'PROTOCOL.REVIEW_MODE_SHORT.' + r.mode | translate }}</td>
+              <td>{{ r.openedAt ? (r.openedAt | date: 'dd.MM.yyyy. HH:mm:ss') : '-' }}</td>
+              <td>{{ r.decidedAt ? (r.decidedAt | date: 'HH:mm:ss') : '-' }}</td>
+              <td class="num">
+                @if (r.minutes != null) {
+                  {{ r.minutes | number: '1.1-1' }}
+                  @if (r.interrupted) { <span class="badge-int" [attr.title]="'REVIEW_TIMES.INTERRUPTED_HINT' | translate">{{ 'REVIEW_TIMES.INTERRUPTED' | translate }}</span> }
+                } @else {
+                  {{ r.attempts ? ('REVIEW_TIMES.IN_PROGRESS' | translate) : '-' }}
+                }
+              </td>
+              <td>{{ r.decision ?? '-' }}</td>
+              <td class="comment">{{ r.comment ?? '' }}</td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    </div>
+  }
+}

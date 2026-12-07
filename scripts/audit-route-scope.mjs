@@ -36,6 +36,8 @@ const ALLOWLIST = {
   'notifications/routes.mjs': 'requireAuth-gated, always scoped to req.researcher.id, not per-research',
   'calendar/routes.mjs': 'per-researcher Google OAuth connection (status/connect/disconnect), not per-research; /oauth2callback is public by necessity (Google calls it)',
   'google-forms/routes.mjs': 'same shape as calendar/routes.mjs — per-researcher OAuth connection, public OAuth callback',
+  'eeg-live/routes.mjs': 'requireAuth-gated status of the local live EEG feed (available / recorder connected); no research data. The feed itself is a websocket authorised in eeg-live/hub.mjs (superadmin or member of a research that uses EEG)',
+  'eeg-recorder/routes.mjs': 'machine endpoint for the EEG recorder on the lab laptop: authenticated by the shared EEG_UPLOAD_SECRET (off when unset), no researcher session; it only stores a recording for a PROTOCOL research participant session and never reads research data back',
   'researchers/directory.mjs': 'directory listing exposes no sensitive/per-research fields, intentionally available to any authenticated researcher (feeds the add-existing-researcher-to-team flow)',
 };
 

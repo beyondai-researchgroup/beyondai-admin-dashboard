@@ -1,0 +1,18 @@
+.back-link { display: inline-block; margin-bottom: 8px; font-size: 13px; color: var(--color-accent); text-decoration: none; }
+.back-link:hover { text-decoration: underline; }
+.block { margin-bottom: 18px; display: flex; flex-direction: column; gap: 14px; h3 { margin: 0; } p { margin: 0; } }
+.muted { color: var(--color-muted); font-size: 13px; }
+.danger { color: var(--color-error); }
+.field { display: flex; flex-direction: column; gap: 6px; }
+.slot-row { display: flex; gap: 18px; flex-wrap: wrap; .field { min-width: 220px; } }
+.lock-note { margin: 0 0 14px; padding: 10px 14px; border: 1px solid #c98500; border-radius: var(--radius-input); color: #c98500; font-size: 13px; }
+
+.mono { font-family: 'Fira Code', Consolas, monospace; font-size: 13px; resize: vertical; }
+
+.limits { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; }
+.save-row { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 40px; }
+
+.probe-actions { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 12px; }
+.probe-row { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border: 1px solid var(--color-border); border-radius: 8px; margin-top: 8px; }
+.probe-mark { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; &.ok { color: var(--color-accent); } &.bad { color: var(--color-error); } }
+.probe-pre { margin: 0; padding: 8px 10px; background: rgba(127, 127, 127, 0.12); border-radius: 6px; font-family: ui-monospace, Consolas, monospace; font-size: 12.5px; white-space: pre-wrap; word-break: break-word; max-height: 200px; overflow: auto; }

@@ -14,6 +14,7 @@ import { dateOnly } from '../date-only.mjs';
 import { toCsv } from '../results/csv.mjs';
 import { assignParticipantCodes } from './code.mjs';
 import { planAssignment, applyAssignment, summarize } from '../research-design/assign.mjs';
+import { syncSlotMembership } from '../session-slots/membership.mjs';
 
 const router = Router();
 router.use(requireAuth);
@@ -1096,6 +1097,17 @@ router.post('/import', async (req, res) => {
           autoAssignment = { error: 'ASSIGNMENT_FAILED' };
         }
       }
+      // A research with exactly ONE group has nothing to draw: everybody belongs to it. They get it right at the import, so what they are assigned
+      // (the group's sequence: PR and mode of the review sessions) is known at once and not only when somebody remembers to pick it.
+      if (modeRows[0]?.FlowMode === 'PROTOCOL') {
+        const only = await sql`SELECT "Id" FROM "ResearchGroup" WHERE "ResearchId" = ${researchId}`;
+        if (only.length === 1) {
+          await sql`
+            UPDATE "Participant" SET "GroupId" = ${only[0].Id}, "GroupAssignedBy" = 'RESEARCHER', "GroupAssignedAt" = NOW()
+            WHERE "ResearchId" = ${researchId} AND "ParticipantId" = ANY(${newlyInserted}) AND "GroupId" IS NULL
+          `;
+        }
+      }
     }
 
     // Who is who right after the import: id, code, group, task of the people this import created (after the draw above).
@@ -1112,6 +1124,8 @@ router.post('/import', async (req, res) => {
       overview = ov.map((r) => ({ participantId: r.ParticipantId, code: r.ParticipantCode ?? null, groupName: r.GroupName ?? null, taskName: r.TaskName ?? null }));
     }
 
+    // a participant imported into a group joins that group's termini at once
+    await syncSlotMembership(sql, researchId, { calendar: true }).catch((err) => console.error('[participants] slot membership sync failed:', err));
     res.json({
       participants: { imported, skippedExisting },
       codes,

@@ -4,7 +4,9 @@ import { getDb } from '../db.mjs';
 import { requireAuth } from '../auth/middleware.mjs';
 import { resolveResearchScope, ScopeForbiddenError } from '../scope.mjs';
 import { resolveParticipantByBareId, AMBIGUOUS_PARTICIPANT } from '../participants/resolve.mjs';
-import { parseInsight5Csv, buildSegments, downsampleSeries, avgSignalQuality, RECOGNIZED_DEVICE } from './insight5.mjs';
+import { parseInsight5Csv, buildSegments, buildProtocolAnalysis, downsampleSeries, avgSignalQuality, avgEegQuality, RECOGNIZED_DEVICE } from './insight5.mjs';
+import { buildSessionAnalysis } from './session-analysis.mjs';
+import { parseActivityLog } from './activity-segments.mjs';
 import * as r2 from '../storage/r2.mjs';
 
 const router = Router();
@@ -74,16 +76,53 @@ async function authorizeForParticipant(req, res, participantId) {
   return { researchId: participant.ResearchId, participantGuid: participant.Guid };
 }
 
+/**
+ * Which recording of the participant a request is about: the study session it belongs to (2 AI, 3 Report, 4 Hybrid), or 0 for the older
+ * single recording without a session (the default). Returns null for anything else (the caller answers 400).
+ */
+function sessionIdOf(req) {
+  const raw = req.query.sessionId;
+  if (raw === undefined || raw === '') return 0;
+  const n = Number(raw);
+  return Number.isInteger(n) && n >= 0 && n <= 4 ? n : null;
+}
+
+function badSession(res) {
+  res.status(400).json({ error: 'sessionId must be 0 (no session), 2, 3 or 4' });
+}
+
+// Which sessions the participant has a recording for (laboratory design: one per session).
+router.get('/:participantId/recordings', async (req, res) => {
+  const { participantId } = req.params;
+  try {
+    const auth = await authorizeForParticipant(req, res, participantId);
+    if (!auth) return;
+    const sql = getDb();
+    const rows = await sql`
+      SELECT "SessionId", "OriginalFilename", "RowCount", "UploadedAt", "Source", "Sha256" FROM "EegRecording"
+      WHERE "ParticipantGuid" = ${auth.participantGuid} ORDER BY "SessionId"
+    `;
+    res.json({
+      recordings: rows.map((r) => ({ sessionId: r.SessionId, originalFilename: r.OriginalFilename, rowCount: r.RowCount, uploadedAt: r.UploadedAt, source: r.Source, sha256: r.Sha256 ?? null })),
+    });
+  } catch (err) {
+    console.error('[eeg] recordings error:', err);
+    res.status(500).json({ error: 'Database error' });
+  }
+});
+
 router.get('/:participantId', async (req, res) => {
   const { participantId } = req.params;
   try {
+    const sid = sessionIdOf(req);
+    if (sid === null) return badSession(res);
     const auth = await authorizeForParticipant(req, res, participantId);
     if (!auth) return;
 
     const sql = getDb();
     const rows = await sql`
-      SELECT "OriginalFilename", "DeviceType", "RowCount", "Columns", "UploadedAt"
-      FROM "EegRecording" WHERE "ParticipantGuid" = ${auth.participantGuid} LIMIT 1
+      SELECT "OriginalFilename", "DeviceType", "RowCount", "Columns", "UploadedAt", "Source", "Sha256"
+      FROM "EegRecording" WHERE "ParticipantGuid" = ${auth.participantGuid} AND "SessionId" = ${sid} LIMIT 1
     `;
     if (!rows.length) {
       res.json({ exists: false });
@@ -97,6 +136,8 @@ router.get('/:participantId', async (req, res) => {
       rowCount: r.RowCount,
       columns: JSON.parse(r.Columns),
       uploadedAt: r.UploadedAt,
+      source: r.Source,
+      sha256: r.Sha256 ?? null,
     });
   } catch (err) {
     console.error('[eeg] get error:', err);
@@ -108,11 +149,13 @@ router.get('/:participantId/preview', async (req, res) => {
   const { participantId } = req.params;
   const limit = Math.min(Math.max(Number(req.query.limit) || PREVIEW_DEFAULT_LIMIT, 1), PREVIEW_MAX_LIMIT);
   try {
+    const sid = sessionIdOf(req);
+    if (sid === null) return badSession(res);
     const auth = await authorizeForParticipant(req, res, participantId);
     if (!auth) return;
 
     const sql = getDb();
-    const rows = await sql`SELECT "RawCsv", "Columns", "StorageKey" FROM "EegRecording" WHERE "ParticipantGuid" = ${auth.participantGuid} LIMIT 1`;
+    const rows = await sql`SELECT "RawCsv", "Columns", "StorageKey" FROM "EegRecording" WHERE "ParticipantGuid" = ${auth.participantGuid} AND "SessionId" = ${sid} LIMIT 1`;
     if (!rows.length) {
       res.json({ columns: [], rows: [] });
       return;
@@ -133,6 +176,8 @@ router.get('/:participantId/preview', async (req, res) => {
 router.get('/:participantId/interpretation', async (req, res) => {
   const { participantId } = req.params;
   try {
+    const sid = sessionIdOf(req);
+    if (sid === null) return badSession(res);
     const auth = await authorizeForParticipant(req, res, participantId);
     if (!auth) return;
 
@@ -148,7 +193,7 @@ router.get('/:participantId/interpretation', async (req, res) => {
       return;
     }
 
-    const rows = await sql`SELECT "RawCsv", "StorageKey" FROM "EegRecording" WHERE "ParticipantGuid" = ${auth.participantGuid} LIMIT 1`;
+    const rows = await sql`SELECT "RawCsv", "StorageKey" FROM "EegRecording" WHERE "ParticipantGuid" = ${auth.participantGuid} AND "SessionId" = ${sid} LIMIT 1`;
     if (!rows.length) {
       res.json({ recognized: false });
       return;
@@ -166,6 +211,11 @@ router.get('/:participantId/interpretation', async (req, res) => {
       series: downsampleSeries(parsed.dataRows),
       segments: buildSegments(parsed.markers, parsed.dataRows),
       avgSignalQuality: avgSignalQuality(parsed.dataRows),
+      // null for a recording made before the recorder wrote Emotiv's EEG Quality
+      avgEegQuality: parsed.hasEegQuality ? avgEegQuality(parsed.dataRows) : null,
+      hasEegQuality: parsed.hasEegQuality === true,
+      // Laboratory design (a recording of a study session): the baseline phases and the task with the study's primary measure.
+      protocol: sid > 0 ? buildProtocolAnalysis(parsed.markers, parsed.dataRows) : null,
     });
   } catch (err) {
     console.error('[eeg] interpretation error:', err);
@@ -173,14 +223,62 @@ router.get('/:participantId/interpretation', async (req, res) => {
   }
 });
 
+// The EEG of one study session in two separate parts (the recording is one CSV): the baseline activities and the session itself, the session
+// also cut by the activity log (chat with the AI, documentation, code ...). See session-analysis.mjs.
+router.get('/:participantId/session-analysis', async (req, res) => {
+  const { participantId } = req.params;
+  try {
+    const sid = sessionIdOf(req);
+    if (sid === null) return badSession(res);
+    if (sid === 0) {
+      res.json({ recognized: false });
+      return;
+    }
+    const auth = await authorizeForParticipant(req, res, participantId);
+    if (!auth) return;
+    const sql = getDb();
+    const deviceRows = await sql`SELECT "EegDeviceType" FROM "Research" WHERE "Id" = ${auth.researchId} LIMIT 1`;
+    if (deviceRows[0]?.EegDeviceType !== RECOGNIZED_DEVICE) {
+      res.json({ recognized: false });
+      return;
+    }
+    const rows = await sql`SELECT "RawCsv", "StorageKey" FROM "EegRecording" WHERE "ParticipantGuid" = ${auth.participantGuid} AND "SessionId" = ${sid} LIMIT 1`;
+    if (!rows.length) {
+      res.json({ recognized: false });
+      return;
+    }
+    const parsed = parseInsight5Csv(await readEegCsv(rows[0]));
+    if (!parsed.recognized) {
+      res.json({ recognized: false });
+      return;
+    }
+    // The activity log of the same session (same Sessions.Id), if the session has one.
+    let events = null;
+    const log = await sql`SELECT "RawCsv", "StorageKey" FROM "ActivityLog" WHERE "ParticipantGuid" = ${auth.participantGuid} AND "SessionId" = ${sid} LIMIT 1`;
+    if (log.length) {
+      try {
+        events = parseActivityLog(await readEegCsv(log[0]));
+      } catch (err) {
+        console.warn('[eeg] activity log could not be read:', err?.message);
+      }
+    }
+    res.json(buildSessionAnalysis(parsed, events));
+  } catch (err) {
+    console.error('[eeg] session analysis error:', err);
+    res.status(500).json({ error: 'Database error' });
+  }
+});
+
 router.get('/:participantId/download', async (req, res) => {
   const { participantId } = req.params;
   try {
+    const sid = sessionIdOf(req);
+    if (sid === null) return badSession(res);
     const auth = await authorizeForParticipant(req, res, participantId);
     if (!auth) return;
 
     const sql = getDb();
-    const rows = await sql`SELECT "OriginalFilename", "RawCsv", "StorageKey" FROM "EegRecording" WHERE "ParticipantGuid" = ${auth.participantGuid} LIMIT 1`;
+    const rows = await sql`SELECT "OriginalFilename", "RawCsv", "StorageKey" FROM "EegRecording" WHERE "ParticipantGuid" = ${auth.participantGuid} AND "SessionId" = ${sid} LIMIT 1`;
     if (!rows.length) {
       res.status(404).json({ error: 'No EEG recording for this participant' });
       return;
@@ -217,8 +315,16 @@ router.post('/:participantId', uploadSingleFile, async (req, res) => {
   try {
     // A falsy return here always means authorizeForParticipant already sent an error response
     // (404/403/409 AMBIGUOUS_PARTICIPANT_ID) and we should bail out.
+    const sid = sessionIdOf(req);
+    if (sid === null) return badSession(res);
     const auth = await authorizeForParticipant(req, res, participantId);
     if (!auth) return;
+    // A protocol research records one file per study session, so the upload has to say which session it belongs to.
+    const modeRows = await getDb()`SELECT "FlowMode" FROM "Research" WHERE "Id" = ${auth.researchId} LIMIT 1`;
+    if (modeRows[0]?.FlowMode === 'PROTOCOL' && sid === 0) {
+      res.status(400).json({ error: 'SESSION_REQUIRED' });
+      return;
+    }
 
     if (!req.file) {
       res.status(400).json({ error: 'A CSV file is required (field name "file")' });
@@ -260,15 +366,17 @@ router.post('/:participantId', uploadSingleFile, async (req, res) => {
     // Conflict target moved from (ParticipantId) to (ParticipantGuid) — auto-populated by the
     // set_participant_guid trigger from ParticipantId before the conflict check runs.
     await sql`
-      INSERT INTO "EegRecording" ("ParticipantId", "OriginalFilename", "DeviceType", "RawCsv", "RowCount", "Columns", "StorageKey")
-      VALUES (${participantId}, ${req.file.originalname}, ${deviceType}, ${dbRawCsv}, ${dataLines.length}, ${JSON.stringify(columns)}, ${storageKey})
-      ON CONFLICT ("ParticipantGuid") DO UPDATE SET
+      INSERT INTO "EegRecording" ("ParticipantId", "OriginalFilename", "DeviceType", "RawCsv", "RowCount", "Columns", "StorageKey", "SessionId")
+      VALUES (${participantId}, ${req.file.originalname}, ${deviceType}, ${dbRawCsv}, ${dataLines.length}, ${JSON.stringify(columns)}, ${storageKey}, ${sid})
+      ON CONFLICT ("ParticipantGuid", "SessionId") DO UPDATE SET
         "OriginalFilename" = EXCLUDED."OriginalFilename",
         "DeviceType" = EXCLUDED."DeviceType",
         "RawCsv" = EXCLUDED."RawCsv",
         "RowCount" = EXCLUDED."RowCount",
         "Columns" = EXCLUDED."Columns",
         "StorageKey" = EXCLUDED."StorageKey",
+        "Source" = 'MANUAL',
+        "Sha256" = NULL,
         "UploadedAt" = NOW()
     `;
     res.status(201).json({ ok: true, rowCount: dataLines.length, columns });
@@ -281,11 +389,13 @@ router.post('/:participantId', uploadSingleFile, async (req, res) => {
 router.delete('/:participantId', async (req, res) => {
   const { participantId } = req.params;
   try {
+    const sid = sessionIdOf(req);
+    if (sid === null) return badSession(res);
     const auth = await authorizeForParticipant(req, res, participantId);
     if (!auth) return;
 
     const sql = getDb();
-    const deleted = await sql`DELETE FROM "EegRecording" WHERE "ParticipantGuid" = ${auth.participantGuid} RETURNING "StorageKey"`;
+    const deleted = await sql`DELETE FROM "EegRecording" WHERE "ParticipantGuid" = ${auth.participantGuid} AND "SessionId" = ${sid} RETURNING "StorageKey"`;
     if (deleted[0]?.StorageKey) {
       try {
         await r2.deleteObject(deleted[0].StorageKey);

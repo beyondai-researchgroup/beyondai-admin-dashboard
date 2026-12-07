@@ -13,6 +13,10 @@ import {
   QuestionnaireResultsRaw,
 } from '../../services/admin-api.service';
 import { ScopeService } from '../../services/scope.service';
+import { PostSessionResultsComponent } from '../post-session-results/post-session-results.component';
+
+/** The value of the "Post-session questionnaire" entry of the dropdown (real questionnaires have positive ids). */
+export const POST_SESSION_OPTION = -1;
 
 /**
  * Results of the researcher-authored questionnaires of a PROTOCOL research (2026-10): the raw
@@ -23,7 +27,7 @@ import { ScopeService } from '../../services/scope.service';
 @Component({
   selector: 'app-results-questionnaires',
   standalone: true,
-  imports: [TranslateModule, DatePipe, LoadingSpinnerComponent, SelectComponent],
+  imports: [TranslateModule, DatePipe, LoadingSpinnerComponent, SelectComponent, PostSessionResultsComponent],
   templateUrl: './results-questionnaires.component.html',
   styleUrl: './results-questionnaires.component.scss',
 })
@@ -34,6 +38,10 @@ export class ResultsQuestionnairesComponent {
 
   readonly mode = signal<'raw' | 'aggregate'>('raw');
   readonly list = signal<QuestionnaireResultsListItem[]>([]);
+  /** The fixed post-session questionnaire (after NASA-TLX) is listed next to the researcher's own when the research has PR reviews. */
+  readonly postSession = signal<{ responseCount: number } | null>(null);
+  readonly isPostSession = computed(() => this.questionnaireId() === POST_SESSION_OPTION);
+  readonly researchIdSignal = signal<number | null>(null);
   readonly questionnaireId = signal<number | null>(null);
   readonly stepId = signal<number | null>(null);
 
@@ -50,9 +58,13 @@ export class ResultsQuestionnairesComponent {
     return (this.translate.currentLang || 'sr') === 'en' ? 'en' : 'sr';
   }
 
-  readonly questionnaireOptions = computed<SelectOption[]>(() =>
-    this.list().map((q) => ({ value: q.id, label: `${this.lang() === 'en' ? q.titleEn : q.titleSr} (${q.responseCount})` })),
-  );
+  readonly questionnaireOptions = computed<SelectOption[]>(() => {
+    const interview = this.translate.instant('QUESTIONNAIRES.KIND_INTERVIEW');
+    const options: SelectOption[] = this.list().map((q) => ({ value: q.id, label: `${this.lang() === 'en' ? q.titleEn : q.titleSr}${q.kind === 'INTERVIEW' ? ` · ${interview}` : ''} (${q.responseCount})` }));
+    const ps = this.postSession();
+    if (ps) options.push({ value: POST_SESSION_OPTION, label: `${this.lang() === 'en' ? 'Post-session questionnaire' : 'Post-session upitnik'} (${ps.responseCount})` });
+    return options;
+  });
 
   readonly stepOptions = computed<SelectOption[]>(() => {
     const steps = this.raw()?.steps ?? [];
@@ -73,6 +85,7 @@ export class ResultsQuestionnairesComponent {
   constructor() {
     toObservable(this.scope.selectedResearchId).subscribe((id) => {
       this.researchId = id;
+      this.researchIdSignal.set(id);
       if (id != null) this.loadList(id);
     });
   }
@@ -81,12 +94,13 @@ export class ResultsQuestionnairesComponent {
     this.loading.set(true);
     this.loadError.set(false);
     try {
-      const { questionnaires } = await this.api.getQuestionnaireResultsList(researchId);
+      const { questionnaires, postSession } = await this.api.getQuestionnaireResultsList(researchId);
       this.list.set(questionnaires);
+      this.postSession.set(postSession ?? null);
       this.stepId.set(null);
-      const first = questionnaires[0]?.id ?? null;
+      const first = questionnaires[0]?.id ?? (postSession ? POST_SESSION_OPTION : null);
       this.questionnaireId.set(first);
-      if (first != null) await this.loadResults(); else { this.raw.set(null); this.aggregate.set(null); }
+      if (first != null && first !== POST_SESSION_OPTION) await this.loadResults(); else { this.raw.set(null); this.aggregate.set(null); }
     } catch {
       this.loadError.set(true);
     } finally {
@@ -116,7 +130,7 @@ export class ResultsQuestionnairesComponent {
   onQuestionnaireChange(value: string | number): void {
     this.questionnaireId.set(Number(value));
     this.stepId.set(null);
-    this.loadResults();
+    if (this.questionnaireId() !== POST_SESSION_OPTION) this.loadResults();
   }
 
   onStepChange(value: string | number): void {
@@ -135,6 +149,12 @@ export class ResultsQuestionnairesComponent {
 
   label(o: { labelSr: string; labelEn: string }): string {
     return this.lang() === 'en' ? o.labelEn : o.labelSr;
+  }
+
+  /** The name of a protocol step in the aggregate view (an interview asked before each session is listed per step). */
+  aggStepTitle(stepId: number): string {
+    const s = this.aggregate()?.steps.find((x) => x.stepId === stepId);
+    return s ? (this.lang() === 'en' ? s.titleEn : s.titleSr) : '';
   }
 
   stepTitle(r: { stepTitleSr: string | null; stepTitleEn: string | null }): string {

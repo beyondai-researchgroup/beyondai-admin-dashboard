@@ -1,4 +1,4 @@
-import { Component, computed, inject, signal } from '@angular/core';
+import { Component, DestroyRef, computed, inject, signal } from '@angular/core';
 import { toObservable } from '@angular/core/rxjs-interop';
 import { RouterLink } from '@angular/router';
 import { TranslateModule, TranslateService } from '@ngx-translate/core';
@@ -7,6 +7,7 @@ import {
   AggregateResult,
   DescriptiveStatsColumn,
   DescriptiveStatsResult,
+  OverviewStats,
   ParticipantRow,
 } from '../services/admin-api.service';
 import { ScopeService } from '../services/scope.service';
@@ -49,6 +50,7 @@ export class OverviewComponent {
   private studyConfigStore = inject(StudyConfigStoreService);
   private translate = inject(TranslateService);
   private themeService = inject(ThemeService);
+  private destroyRef = inject(DestroyRef);
 
   readonly loading = signal(false);
   readonly error = signal(false);
@@ -95,7 +97,83 @@ export class OverviewComponent {
   // breakdown, so this also requires participantsCount() > 0. It reappears the moment
   // participants are actually imported.
   readonly showSessionCharts = computed(
-    () => this.studyConfigStore.taskType() === 'PR_REVIEW' && this.participantsCount() > 0
+    () => !this.isProtocol() && this.studyConfigStore.taskType() === 'PR_REVIEW' && this.participantsCount() > 0
+  );
+
+  // ── PROTOCOL research: statistics from the protocol, the task work and the questionnaires ──
+  readonly isProtocol = computed(() => this.studyConfigStore.isProtocol());
+  readonly protocolStats = signal<OverviewStats | null>(null);
+  private warningColor = computed(() => this.readCssVar('--color-warning', '#f59e0b'));
+  private errorColor = computed(() => this.readCssVar('--color-error', '#dc2626'));
+  private titleOf(x: { titleSr: string; titleEn: string }): string {
+    return this.lang() === 'en' ? x.titleEn : x.titleSr;
+  }
+  private groupName(n: string | null): string {
+    return n ?? this.t('OVERVIEW.P_NO_GROUP');
+  }
+
+  readonly funnelLabels = computed(() => (this.protocolStats()?.funnel ?? []).map((f) => this.titleOf(f)));
+  readonly funnelDatasets = computed<BarChartDataset[]>(() => {
+    const f = this.protocolStats()?.funnel ?? [];
+    return [
+      { label: this.t('OVERVIEW.P_FUNNEL_SENT'), data: f.map((x) => x.sent), color: this.mutedColor() },
+      { label: this.t('OVERVIEW.P_FUNNEL_DONE'), data: f.map((x) => x.completed), color: this.accentColor() },
+    ];
+  });
+
+  private workGroups = computed(() => {
+    const w = this.protocolStats()?.work;
+    if (!w) return [];
+    // compare the groups; a research without groups compares its tasks instead
+    const g = w.byGroup.filter((x) => x.id !== null);
+    return g.length ? g : w.byTask.filter((x) => x.id !== null);
+  });
+  readonly workByGroupLabels = computed(() => this.workGroups().map((g) => this.groupName(g.name)));
+  readonly workByGroupDatasets = computed<BarChartDataset[]>(() => {
+    const g = this.workGroups();
+    return [
+      { label: this.t('OVERVIEW.P_STATE_WORKING'), data: g.map((x) => x.working), color: this.warningColor() },
+      { label: this.t('OVERVIEW.P_STATE_SUBMITTED'), data: g.map((x) => x.submitted), color: this.accentColor() },
+      { label: this.t('OVERVIEW.P_STATE_TIMED_OUT'), data: g.map((x) => x.timedOut), color: this.errorColor() },
+      { label: this.t('OVERVIEW.P_STATE_NOT_OPENED'), data: g.map((x) => x.notOpened), color: this.mutedColor() },
+    ];
+  });
+
+  private durationRows(list: { name: string | null; avgDurationMin: number | null }[] | undefined) {
+    return (list ?? []).filter((x) => x.avgDurationMin != null);
+  }
+  private durationGroups = computed(() => this.durationRows(this.protocolStats()?.work?.byGroup.filter((g) => g.id !== null)));
+  private durationTasks = computed(() => this.durationRows(this.protocolStats()?.work?.byTask.filter((t) => t.id !== null)));
+  readonly durationByGroupLabels = computed(() => this.durationGroups().map((g) => this.groupName(g.name)));
+  readonly durationByGroupDatasets = computed<BarChartDataset[]>(() => [
+    { label: this.t('OVERVIEW.P_AVG_TIME'), data: this.durationGroups().map((g) => g.avgDurationMin as number), color: this.accentColor() },
+  ]);
+  readonly durationByTaskLabels = computed(() => this.durationTasks().map((g) => this.groupName(g.name)));
+  readonly durationByTaskDatasets = computed<BarChartDataset[]>(() => [
+    { label: this.t('OVERVIEW.P_AVG_TIME'), data: this.durationTasks().map((g) => g.avgDurationMin as number), color: this.accent2Color() },
+  ]);
+
+  // programming tasks: compare groups (or tasks, when there are no groups)
+  readonly coding = computed(() => this.protocolStats()?.work?.coding ?? null);
+  private codingGroups = computed(() => {
+    const c = this.coding();
+    if (!c) return [];
+    const g = c.byGroup.filter((x) => x.id !== null);
+    return g.length ? g : c.byTask.filter((x) => x.id !== null);
+  });
+  readonly codingLabels = computed(() => this.codingGroups().map((g) => this.groupName(g.name)));
+  readonly codingActivityDatasets = computed<BarChartDataset[]>(() => [
+    { label: this.t('OVERVIEW.P_CODE_RUNS'), data: this.codingGroups().map((g) => g.avgRuns ?? 0), color: this.accentColor() },
+    { label: this.t('OVERVIEW.P_CODE_COMPILE_ERRORS'), data: this.codingGroups().map((g) => g.avgCompileErrors ?? 0), color: this.errorColor() },
+  ]);
+  readonly questionnaireCharts = computed(() =>
+    (this.protocolStats()?.questionnaires ?? [])
+      .map((q) => ({ q, subs: q.subscales.filter((s) => s.mean != null) }))
+      .filter((x) => x.subs.length > 0)
+      .map(({ q, subs }) => ({
+        id: q.id, title: this.titleOf(q), n: q.totalResponses, labels: subs.map((s) => s.name),
+        datasets: [{ label: this.t('OVERVIEW.P_SUBSCALE_MEAN'), data: subs.map((s) => s.mean as number), color: this.accentColor() }] as BarChartDataset[],
+      }))
   );
   readonly showSessionsStat = this.showSessionCharts;
 
@@ -212,6 +290,10 @@ export class OverviewComponent {
     });
     this.translate.onLangChange.subscribe((e) => this.lang.set(e.lang));
 
+    // "currently working" is live: a protocol research refreshes its numbers every 30 s while the page is open
+    const timer = setInterval(() => { if (!document.hidden) void this.refreshProtocolStats(); }, 30_000);
+    this.destroyRef.onDestroy(() => clearInterval(timer));
+
     // If a chart's modal is open when the language changes, refresh its snapshotted
     // title/labels/legend too — otherwise it'd keep showing whatever language was active when
     // it was opened until closed and reopened.
@@ -221,10 +303,25 @@ export class OverviewComponent {
     });
   }
 
+  private async refreshProtocolStats(): Promise<void> {
+    const id = this.scope.selectedResearchId();
+    if (id == null || !this.isProtocol()) return;
+    try {
+      this.protocolStats.set(await this.api.getOverviewStats(id));
+    } catch {
+      /* a failed background refresh keeps the numbers already on screen */
+    }
+  }
+
   private async load(researchId: number | null): Promise<void> {
     this.loading.set(true);
     this.error.set(false);
     try {
+      if (this.isProtocol() && researchId != null) {
+        this.protocolStats.set(await this.api.getOverviewStats(researchId));
+        return;
+      }
+      this.protocolStats.set(null);
       const usesTlx = this.studyConfigStore.usesTlx();
       const usesPsychTests = this.studyConfigStore.usesPsychTests();
       const isGoogleForms = this.studyConfigStore.taskType() === 'GOOGLE_FORMS';

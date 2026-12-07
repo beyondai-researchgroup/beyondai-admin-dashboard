@@ -255,13 +255,10 @@
             <span><strong>{{ 'SHEETS.ZIP_LANG_EN' | translate }}</strong><small>{{ 'SHEETS.ZIP_LANG_EN_HINT' | translate }}</small></span>
           </label>
         </div>
-        @if (zipLang() === 'en') {
-          <p class="zip-privacy">{{ 'SHEETS.ZIP_PRIVACY' | translate }}</p>
-        }
       </div>
 
-      @if (zipBusy() && zipLang() === 'en') {
-        <p class="zip-progress">{{ (zipAttempt() > 1 ? 'SHEETS.ZIP_TRANSLATING_AGAIN' : 'SHEETS.ZIP_TRANSLATING') | translate: { n: zipAttempt() } }}</p>
+      @if (zipBusy()) {
+        <p class="zip-progress" role="status">{{ (zipLang() === 'en' ? 'SHEETS.ZIP_TRANSLATING' : 'SHEETS.ZIP_PREPARING') | translate }}</p>
       }
       @if (zipError(); as e) { <p class="zip-error">{{ e | translate }}</p> }
 

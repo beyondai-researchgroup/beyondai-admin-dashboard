@@ -146,6 +146,11 @@ export class CalendarComponent {
     this.router.navigate(['/experimental-sessions', entry.id]);
   }
 
+  /** A day that holds slots participants book themselves is moved on the Booking page, not here. */
+  hasBooking(entry: ExperimentalSessionSummary): boolean {
+    return (entry.bookingSlotCount ?? 0) > 0;
+  }
+
   async onDrop(event: CdkDragDrop<ExperimentalSessionSummary[]>, day: CalendarDay): Promise<void> {
     if (event.previousContainer === event.container) return; // dropped back on the same day, no-op
     const entry = event.item.data as ExperimentalSessionSummary;

@@ -24,15 +24,21 @@ const EXPECTED_HEADER = [
   'timestamp', 'participantId', 'sessionNumber', 'signal_quality',
   ...CHANNELS.flatMap((ch) => BANDS.map((b) => `${ch}/${b}`)),
 ];
+// Recordings made since 2026-12-04 carry six more columns at the end: Emotiv's EEG Quality (the "eq" stream, the one the Emotiv app shows):
+// eq_overall (0-100) and one value per electrode (0-4). Older recordings have only the 29 columns above and are still read.
+export const EQ_COLUMNS = ['eq_overall', ...CHANNELS.map((ch) => `eq_${ch}`)];
+const EXTENDED_HEADER = [...EXPECTED_HEADER, ...EQ_COLUMNS];
 
 const SEGMENT_LABEL_BY_MARKER_CODE = { AI_START: 'AI', REPORT_START: 'Report' };
 
 /** "yyyy-MM-dd HH:mm:ss.fff" -> epoch ms. Falls back to NaN for anything unparseable. */
 function toEpochMs(timestamp) {
-  return new Date(timestamp.replace(' ', 'T')).getTime();
+  // The recorder writes UTC without a "Z". Read it as UTC (not as the server's local time), so it lines up with the activity log, whose times
+  // carry a "Z"; everything else in the analysis only uses differences between these values.
+  return new Date(timestamp.replace(' ', 'T') + 'Z').getTime();
 }
 
-function computeIndices(pow) {
+export function computeIndices(pow) {
   let engagementSum = 0;
   let engagementCount = 0;
   for (const ch of CHANNELS) {
@@ -60,8 +66,20 @@ function computeIndices(pow) {
   };
 }
 
+/**
+ * The study's primary load measure: frontal theta over parietal alpha. Frontal theta is the mean of AF3 and AF4 theta, parietal alpha is
+ * Pz alpha (the Insight has a single parietal electrode). The ratio is null when Pz alpha is not positive.
+ */
+export function computePrimaryLoad(pow) {
+  const theta = [pow['AF3/theta'], pow['AF4/theta']].filter((v) => Number.isFinite(v));
+  const frontalTheta = theta.length ? theta.reduce((a, b) => a + b, 0) / theta.length : null;
+  const parietalAlpha = Number.isFinite(pow['Pz/alpha']) ? pow['Pz/alpha'] : null;
+  const ratio = frontalTheta !== null && parietalAlpha !== null && parietalAlpha > 0 ? frontalTheta / parietalAlpha : null;
+  return { frontalTheta, parietalAlpha, ratio };
+}
+
 /** Per-band average across all 5 channels, e.g. bandAverages.theta = avg(AF3/theta..AF4/theta). */
-function computeBandAverages(pow) {
+export function computeBandAverages(pow) {
   const avg = {};
   for (const band of BANDS) {
     let sum = 0;
@@ -88,12 +106,19 @@ export function parseInsight5Csv(rawCsv) {
   if (!lines.length) return { recognized: false };
 
   const header = lines[0].split(',').map((h) => h.trim());
-  if (header.length !== EXPECTED_HEADER.length || !EXPECTED_HEADER.every((h, i) => h === header[i])) {
+  const hasEq = header.length === EXTENDED_HEADER.length && EXTENDED_HEADER.every((h, i) => h === header[i]);
+  if (!hasEq && (header.length !== EXPECTED_HEADER.length || !EXPECTED_HEADER.every((h, i) => h === header[i]))) {
     return { recognized: false };
   }
+  const eqAt = EXPECTED_HEADER.length;
+  /** A blank cell means "no eq value in the last seconds"; it must not become 0. */
+  const numOrNull = (v) => (v === undefined || v === '' || Number.isNaN(Number(v)) ? null : Number(v));
 
   const markers = [];
   const dataRows = [];
+  // Every data row also carries the current phase in its sessionNumber column. A marker row can be missing from the file (an older recorder
+  // build could lose a marker written at the same moment as a data row), so the first row of a phase whose marker row is absent stands in for it.
+  const phaseOfRow = new Map();
 
   for (let i = 1; i < lines.length; i++) {
     const fields = lines[i].split(',').map((f) => f.trim());
@@ -104,6 +129,9 @@ export function parseInsight5Csv(rawCsv) {
       markers.push({ code: fields[3], timestamp: fields[0], timeMs: toEpochMs(fields[0]) });
       continue;
     }
+
+    const phase = fields[2];
+    if (phase && /^[A-Z][A-Z_]+$/.test(phase) && !phaseOfRow.has(phase)) phaseOfRow.set(phase, { code: phase, timestamp: fields[0], timeMs: toEpochMs(fields[0]), synthetic: true });
 
     const pow = {};
     let ok = true;
@@ -120,24 +148,32 @@ export function parseInsight5Csv(rawCsv) {
       timestamp: fields[0],
       timeMs: toEpochMs(fields[0]),
       signalQuality,
+      eegQuality: hasEq ? numOrNull(fields[eqAt]) : null,
       indices: computeIndices(pow),
       bandAverages: computeBandAverages(pow),
+      primary: computePrimaryLoad(pow),
     });
   }
 
-  return { recognized: true, markers, dataRows };
+  // A marker row of that code close to the phase's first data row (within 2 s) is the real one; a stray marker of the same code much
+  // later in the file (a test, a restart) does not count as it.
+  for (const [code, m] of phaseOfRow) {
+    const real = markers.some((x) => x.code === code && Math.abs(x.timeMs - m.timeMs) <= 2000);
+    if (!real) markers.push(m);
+  }
+  return { recognized: true, hasEegQuality: hasEq, markers, dataRows };
 }
 
-function avgOf(vals) {
+export function avgOf(vals) {
   const clean = vals.filter((v) => v !== null && v !== undefined && !Number.isNaN(v));
   return clean.length ? clean.reduce((a, b) => a + b, 0) / clean.length : null;
 }
 
-function avgIndex(rows, field) {
+export function avgIndex(rows, field) {
   return avgOf(rows.map((r) => r.indices[field]));
 }
 
-function avgBand(rows, band) {
+export function avgBand(rows, band) {
   return avgOf(rows.map((r) => r.bandAverages[band]));
 }
 
@@ -146,6 +182,11 @@ function avgBand(rows, band) {
  *  routes.mjs can compute the whole-recording figure the same way segments compute theirs. */
 export function avgSignalQuality(rows) {
   return avgOf(rows.map((r) => r.signalQuality));
+}
+
+/** The same for Emotiv's EEG Quality (eq_overall); null for a recording that does not have it. */
+export function avgEegQuality(rows) {
+  return avgOf(rows.map((r) => r.eegQuality));
 }
 
 /** Centered moving average over a null-tolerant window — smooths the bin-to-bin jitter in the
@@ -201,6 +242,144 @@ export function buildSegments(markers, dataRows) {
   }
 
   return segments;
+}
+
+// ---- Laboratory design: one recording per session, with a guided baseline in front of the task -----------------------------------
+//
+// Markers written into the file by the platform: BASELINE_<PHASE>_START / _END for the five baseline phases (EYES_CLOSED, EYES_OPEN, REST,
+// READING, TYPING), BASELINE_DONE, then AI_START / REPORT_START / HYBRID_START, DECISION_OPENED, DECISION and TLX_DONE.
+
+export const BASELINE_PHASES = ['EYES_CLOSED', 'EYES_OPEN', 'REST', 'READING', 'TYPING'];
+export const TASK_START_CODES = ['AI_START', 'REPORT_START', 'HYBRID_START'];
+/** The first seconds after a phase starts are left out: the participant is still settling (closing the eyes, finding the text). */
+export const TRIM_SECONDS = 5;
+/**
+ * A row counts as usable when Cortex's overall contact quality (0 to 100, the signal_quality column) is at least this. The study's own
+ * criterion is not stated in the paper, so this is a documented default to confirm against the OSF protocol.
+ */
+export const MIN_SIGNAL_QUALITY = 50;
+/**
+ * When a recording carries Emotiv's EEG Quality (eq_overall, 0-100), a row counts as usable only if that is at least this (the study's own
+ * criterion). Rows with no eq value then do not count. Without the eq columns (older recordings) the contact-quality rule above is used.
+ */
+export const MIN_EEG_QUALITY = 90;
+const PHASE_FALLBACK_MS = 60_000;
+
+/** Does the recording carry Emotiv's EEG Quality (so "usable" means eq_overall >= MIN_EEG_QUALITY), or only the contact quality (>= MIN_SIGNAL_QUALITY)? */
+export function usesEegQuality(rows) {
+  return rows.some((r) => r.eegQuality !== null && r.eegQuality !== undefined);
+}
+
+/** The study's rule for a usable row; `byEeg` is decided once for the whole recording (usesEegQuality), never per window. */
+export function isUsableRow(row, byEeg) {
+  return byEeg
+    ? Number.isFinite(row.eegQuality) && row.eegQuality >= MIN_EEG_QUALITY
+    : Number.isFinite(row.signalQuality) && row.signalQuality >= MIN_SIGNAL_QUALITY;
+}
+
+/**
+ * The cognitive load index (CLI), the engagement index (EI) and the band powers over a set of rows, from the USABLE rows only (the rule above),
+ * with how many rows there were and how many of them were usable. CLI = mean(theta / alpha) over AF3 and AF4; EI = mean over the five channels of
+ * (betaL + betaH) / (theta + alpha) - see computeIndices.
+ */
+export function statsOfRows(rows, byEeg) {
+  const usable = rows.filter((r) => isUsableRow(r, byEeg));
+  const bands = {};
+  for (const b of BANDS) bands[b] = avgBand(usable, b);
+  return {
+    samples: rows.length,
+    usableSamples: usable.length,
+    usableShare: rows.length ? usable.length / rows.length : null,
+    avgEegQuality: byEeg ? avgOf(rows.map((r) => r.eegQuality)) : null,
+    cli: avgIndex(usable, 'cognitiveLoad'),
+    ei: avgIndex(usable, 'engagement'),
+    bands,
+  };
+}
+
+function windowStats(rows) {
+  const contactUsable = rows.filter((r) => Number.isFinite(r.signalQuality) && r.signalQuality >= MIN_SIGNAL_QUALITY);
+  const withEq = rows.some((r) => r.eegQuality !== null && r.eegQuality !== undefined);
+  const usable = withEq ? rows.filter((r) => Number.isFinite(r.eegQuality) && r.eegQuality >= MIN_EEG_QUALITY) : contactUsable;
+  const ratios = usable.map((r) => r.primary?.ratio).filter((v) => v !== null && v !== undefined && Number.isFinite(v));
+  return {
+    samples: rows.length,
+    usableSamples: usable.length,
+    usableShare: rows.length ? usable.length / rows.length : null,
+    usableCriterion: withEq ? 'EEG_QUALITY' : 'CONTACT_QUALITY',
+    // the other measure, for comparison: share of rows whose contact quality alone would have passed
+    contactUsableShare: rows.length ? contactUsable.length / rows.length : null,
+    avgSignalQuality: avgSignalQuality(rows),
+    avgEegQuality: withEq ? avgOf(rows.map((r) => r.eegQuality)) : null,
+    primaryLoad: avgOf(ratios),
+    frontalTheta: avgOf(usable.map((r) => r.primary?.frontalTheta)),
+    parietalAlpha: avgOf(usable.map((r) => r.primary?.parietalAlpha)),
+  };
+}
+
+/**
+ * Splits one session's recording into its baseline phases and the task and computes the primary measure (frontal theta / Pz alpha) of each.
+ * A phase is [START + TRIM_SECONDS, END) (END falls back to START + 60 s); the task runs from the first AI_START / REPORT_START /
+ * HYBRID_START to DECISION (else TLX_DONE, else the end of the recording). `ratioToBaseline[phase]` = task primary measure / that phase's, so
+ * the analysis can choose its reference phase.
+ */
+/** Markers with a usable time, in time order. */
+export function sortedMarkers(markers) {
+  return [...markers].filter((m) => Number.isFinite(m.timeMs)).sort((a, b) => a.timeMs - b.timeMs);
+}
+
+/**
+ * Where one baseline phase ran: `{ startMs, endMs, complete, startedAt }`, or null when its START marker is missing. A phase restarted after a
+ * reload has several START markers: the last one before the END counts. The last phase (typing) has no END marker of its own in every recording;
+ * BASELINE_DONE, written right after it, closes it. Without any END the phase is taken to last 60 s.
+ */
+export function findPhaseWindow(sorted, phase) {
+  const starts = sorted.filter((m) => m.code === `BASELINE_${phase}_START`);
+  if (!starts.length) return null;
+  const lastPhase = phase === BASELINE_PHASES[BASELINE_PHASES.length - 1];
+  const end = sorted.find((m) => m.code === `BASELINE_${phase}_END`) ?? (lastPhase ? sorted.find((m) => m.code === 'BASELINE_DONE') : undefined);
+  const start = [...starts].filter((m) => !end || m.timeMs <= end.timeMs).pop() ?? starts[starts.length - 1];
+  const endMs = end && end.timeMs > start.timeMs ? end.timeMs : start.timeMs + PHASE_FALLBACK_MS;
+  return { startMs: start.timeMs, endMs, complete: !!end, startedAt: start.timestamp };
+}
+
+/**
+ * Where the task (the review) ran: from the first AI_START / REPORT_START / HYBRID_START to DECISION (else TLX_DONE, else the end of the
+ * recording). `{ startMs, endMs, complete, startMarker, startedAt }`, or null when there is no start marker.
+ */
+export function findTaskWindow(sorted, dataRows) {
+  const taskStart = sorted.find((m) => TASK_START_CODES.includes(m.code));
+  if (!taskStart) return null;
+  const stop = sorted.find((m) => m.timeMs > taskStart.timeMs && (m.code === 'DECISION' || m.code === 'TLX_DONE'));
+  const endMs = stop ? stop.timeMs : (dataRows.length ? dataRows[dataRows.length - 1].timeMs + 1 : taskStart.timeMs);
+  return { startMs: taskStart.timeMs, endMs, complete: !!stop, startMarker: taskStart.code, startedAt: taskStart.timestamp };
+}
+
+export function buildProtocolAnalysis(markers, dataRows) {
+  const sorted = sortedMarkers(markers);
+  const rowsBetween = (from, to) => dataRows.filter((r) => r.timeMs >= from && r.timeMs < to);
+
+  const phases = [];
+  for (const phase of BASELINE_PHASES) {
+    const w = findPhaseWindow(sorted, phase);
+    if (!w) continue;
+    const rows = rowsBetween(w.startMs + TRIM_SECONDS * 1000, w.endMs);
+    phases.push({ phase, startedAt: w.startedAt, durationSeconds: Math.round((w.endMs - w.startMs) / 1000), complete: w.complete, ...windowStats(rows) });
+  }
+
+  let task = null;
+  const tw = findTaskWindow(sorted, dataRows);
+  if (tw) {
+    const rows = rowsBetween(tw.startMs + TRIM_SECONDS * 1000, tw.endMs);
+    task = { startMarker: tw.startMarker, startedAt: tw.startedAt, durationSeconds: Math.round((tw.endMs - tw.startMs) / 1000), complete: tw.complete, ...windowStats(rows) };
+  }
+
+  const ratioToBaseline = {};
+  if (task?.primaryLoad != null) {
+    for (const p of phases) ratioToBaseline[p.phase] = p.primaryLoad ? task.primaryLoad / p.primaryLoad : null;
+  }
+  const baselineComplete = BASELINE_PHASES.every((p) => phases.find((x) => x.phase === p)?.complete);
+  return { phases, task, ratioToBaseline, baselineComplete, minSignalQuality: MIN_SIGNAL_QUALITY, minEegQuality: MIN_EEG_QUALITY, trimSeconds: TRIM_SECONDS };
 }
 
 /** Bins dataRows into ~maxPoints windows (averaging each index/band per bin) so a 10-20 min

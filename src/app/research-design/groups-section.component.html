@@ -11,6 +11,31 @@
   <span class="field-hint">{{ 'RESEARCH_DESIGN.ASSIGN_HINT_' + store.design().assignmentMode | translate }}</span>
 </div>
 
+@if (store.design().assignmentMode === 'MANUAL') {
+  <div class="redflags">
+    <p class="redflags__title">{{ 'RESEARCH_DESIGN.REDFLAGS_TITLE' | translate }}</p>
+    <ul>
+      @for (k of redFlags; track k) {
+        <li><strong>{{ 'RESEARCH_DESIGN.REDFLAG.' + k + '.NAME' | translate }}</strong>: {{ 'RESEARCH_DESIGN.REDFLAG.' + k + '.TEXT' | translate }}</li>
+      }
+    </ul>
+    <p class="field-hint">{{ 'RESEARCH_DESIGN.REDFLAGS_NOTE' | translate }}</p>
+  </div>
+}
+
+<div class="field-group">
+  <label class="field-label">{{ 'RESEARCH_DESIGN.FIELD_ASSIGN_NOTES' | translate }}</label>
+  <textarea
+    class="text-input textarea"
+    rows="2"
+    maxlength="1000"
+    [placeholder]="'RESEARCH_DESIGN.ASSIGN_NOTES_PLACEHOLDER' | translate"
+    [ngModel]="store.design().assignmentNotes"
+    (ngModelChange)="store.patchDesign({ assignmentNotes: $event || null })"
+  ></textarea>
+  <span class="field-hint">{{ 'RESEARCH_DESIGN.ASSIGN_NOTES_HINT' | translate }}</span>
+</div>
+
 @if (!store.groups().length) {
   <div class="empty-state small-empty">{{ 'RESEARCH_DESIGN.GROUP_EMPTY' | translate }}</div>
 }

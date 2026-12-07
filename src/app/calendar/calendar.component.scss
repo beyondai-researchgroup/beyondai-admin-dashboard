@@ -113,6 +113,19 @@
   cursor: grab;
 
   &:active { cursor: grabbing; }
+
+  // a day with slots participants book themselves: not draggable (the date is changed on the Booking page)
+  &--fixed { cursor: pointer; &:active { cursor: pointer; } }
+}
+
+.cal-chip__booking {
+  flex-shrink: 0;
+  padding: 0 6px;
+  border-radius: 999px;
+  border: 1px solid rgba(var(--color-accent-rgb), 0.55);
+  background: var(--color-surface);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
 }
 
 .cal-chip__label {

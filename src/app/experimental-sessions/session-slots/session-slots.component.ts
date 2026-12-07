@@ -1,8 +1,11 @@
-import { Component, HostListener, computed, inject, input, output, signal } from '@angular/core';
+import { Component, DestroyRef, HostListener, computed, inject, input, output, signal } from '@angular/core';
+import { DatePipe } from '@angular/common';
+import { RouterLink } from '@angular/router';
 import { TranslateModule, TranslateService } from '@ngx-translate/core';
 import { FormsModule } from '@angular/forms';
 import { LoadingSpinnerComponent } from '../../shared/loading-spinner/loading-spinner.component';
 import { SelectComponent, SelectOption } from '../../shared/select/select.component';
+import { SlotCommentsComponent } from './slot-comments/slot-comments.component';
 import {
   AdminApiService,
   ProtocolMatrix,
@@ -10,6 +13,7 @@ import {
   SessionSlotAudience,
   SessionSlotCreateInput,
   SessionSlotKind,
+  SessionSlotAttendee,
 } from '../../services/admin-api.service';
 import { PREDEFINED_TAGS, predefinedTagLabel, predefinedTagTone } from '../session-tags';
 
@@ -18,19 +22,21 @@ type Banner = { kind: 'ok' | 'warn'; key: string; params: Record<string, number>
 /**
  * Termini (slots) of an experimental session in a PROTOCOL research. A slot has one time, a type (online with an
  * optional meeting link, or in person with a location) and an audience: one or more chosen participants, a whole
- * group, or every participant. The server resolves the audience when the slot is created; later additions are made
- * explicitly (add participants, "add new members").
+ * group, or every participant. A group / everyone slot follows the group membership by itself; only a hand-picked
+ * slot is edited by hand. Each attendee shows what that person did on the task that day, and the researchers
+ * discuss the slot in comments.
  */
 @Component({
   selector: 'app-session-slots',
   standalone: true,
-  imports: [TranslateModule, FormsModule, SelectComponent, LoadingSpinnerComponent],
+  imports: [TranslateModule, FormsModule, DatePipe, RouterLink, SelectComponent, LoadingSpinnerComponent, SlotCommentsComponent],
   templateUrl: './session-slots.component.html',
   styleUrl: './session-slots.component.scss',
 })
 export class SessionSlotsComponent {
   private api = inject(AdminApiService);
   private translate = inject(TranslateService);
+  private destroyRef = inject(DestroyRef);
 
   readonly experimentalSessionId = input.required<number>();
   readonly researchId = input.required<number>();
@@ -39,6 +45,7 @@ export class SessionSlotsComponent {
   readonly loadError = signal(false);
   readonly slots = signal<SessionSlot[]>([]);
   readonly calendarConnected = signal(true);
+  readonly canWrite = signal(false);
   readonly matrix = signal<ProtocolMatrix | null>(null);
   readonly banner = signal<Banner>(null);
 
@@ -59,10 +66,12 @@ export class SessionSlotsComponent {
   readonly stepId = signal<number | null>(null);
   readonly formNotes = signal('');
 
-  // per-slot drafts: notes, and the participant being added
-  readonly noteDrafts = signal<Record<number, string>>({});
+  // per-slot drafts: the participant being added, the open tag picker and its custom text
   readonly addPick = signal<Record<number, string | null>>({});
   readonly busySlot = signal<number | null>(null);
+  readonly tagPickerFor = signal<number | null>(null);
+  readonly customTag = signal('');
+  readonly predefinedTags = PREDEFINED_TAGS;
 
   readonly timeOptions: SelectOption[] = Array.from({ length: 14 }, (_, h) => h + 7).flatMap((h) =>
     [0, 15, 30, 45].map((m) => {
@@ -101,16 +110,20 @@ export class SessionSlotsComponent {
     return this.audience() !== 'PARTICIPANT' || this.previewAttendees().length > 0;
   });
 
-  readonly tagOptions = computed<SelectOption[]>(() => {
-    const lang = this.translate.currentLang;
-    return [
-      { value: '', label: this.translate.instant('SESSION_SLOTS.NO_TAG') },
-      ...PREDEFINED_TAGS.map((t) => ({ value: t.id, label: lang === 'en' ? t.labelEn : t.labelSr })),
-    ];
-  });
-
   constructor() {
     queueMicrotask(() => this.load());
+    // the work of the participants changes while the page is open: refresh quietly every 30 s (not while a dialog is open)
+    const timer = setInterval(() => { if (!this.formOpen() && !document.hidden) void this.refreshQuietly(); }, 30_000);
+    this.destroyRef.onDestroy(() => clearInterval(timer));
+  }
+
+  private async refreshQuietly(): Promise<void> {
+    try {
+      const res = await this.api.getSessionSlots(this.experimentalSessionId());
+      this.slots.set(res.slots);
+    } catch {
+      /* a failed background refresh is not worth a message */
+    }
   }
 
   async load(): Promise<void> {
@@ -123,8 +136,8 @@ export class SessionSlotsComponent {
       ]);
       this.slots.set(slotRes.slots);
       this.calendarConnected.set(slotRes.calendarConnected);
+      this.canWrite.set(slotRes.canWrite);
       this.matrix.set(matrix);
-      this.noteDrafts.set({});
     } catch {
       this.loadError.set(true);
     } finally {
@@ -140,7 +153,12 @@ export class SessionSlotsComponent {
     this.slots.set(res.slots);
     this.slotsChanged.emit();
     this.calendarConnected.set(res.calendarConnected);
-    this.noteDrafts.set({});
+    this.canWrite.set(res.canWrite);
+  }
+
+  /** A comment was added, edited or deleted: only the slots need to be read again. */
+  async commentsChanged(): Promise<void> {
+    await this.refreshQuietly();
   }
 
   // ── form ──
@@ -168,7 +186,6 @@ export class SessionSlotsComponent {
     this.kind.set(s.kind);
     this.meetingUrl.set(s.meetingUrl ?? '');
     this.location.set(s.location ?? '');
-    this.formNotes.set(s.notes ?? '');
     this.formError.set(null);
     this.conflicts.set([]);
     this.formOpen.set(true);
@@ -193,13 +210,14 @@ export class SessionSlotsComponent {
     if (this.saving() || !this.formValid()) return;
     this.saving.set(true);
     this.formError.set(null);
+    const editingNow = this.editingId() !== null;
     const base = {
       startTime: this.startTime(),
       durationMinutes: this.duration(),
       kind: this.kind(),
       meetingUrl: this.kind() === 'ONLINE' ? this.meetingUrl().trim() || null : null,
       location: this.kind() === 'IN_PERSON' ? this.location().trim() : null,
-      notes: this.formNotes().trim() || null,
+      notes: editingNow ? null : this.formNotes().trim() || null,
     };
     try {
       const editing = this.editingId();
@@ -246,6 +264,7 @@ export class SessionSlotsComponent {
       return this.translate.instant('SESSION_SLOTS.AUDIENCE_GROUP_LABEL', { name: s.groupName ?? '', n: s.attendees.length });
     }
     if (s.audienceType === 'ALL') return this.translate.instant('SESSION_SLOTS.AUDIENCE_ALL_LABEL', { n: s.attendees.length });
+    if (s.bookingSlotId != null) return this.translate.instant('SESSION_SLOTS.AUDIENCE_BOOKING_LABEL', { n: s.attendees.length });
     return this.translate.instant('SESSION_SLOTS.AUDIENCE_PARTICIPANT_LABEL', { n: s.attendees.length });
   }
 
@@ -253,8 +272,22 @@ export class SessionSlotsComponent {
     return (this.translate.currentLang === 'en' ? s.stepTitleEn : s.stepTitleSr) ?? null;
   }
 
-  canSync(s: SessionSlot): boolean {
-    return s.audienceType !== 'PARTICIPANT';
+  /** Only a hand-picked slot lets people be added or removed one by one; a group slot follows the group. */
+  isManual(s: SessionSlot): boolean {
+    // a slot that participants book themselves is managed on the Booking page: its attendees are the reservations
+    return s.audienceType === 'PARTICIPANT' && s.bookingSlotId == null;
+  }
+
+  workLabelKey(a: SessionSlotAttendee): string {
+    return 'SESSION_SLOTS.WORK_' + (a.work?.status ?? 'NOT_OPENED');
+  }
+
+  workSummaryLine(s: SessionSlot): string {
+    const w = s.workSummary;
+    if (!w.total) return '';
+    return this.translate.instant('SESSION_SLOTS.WORK_SUMMARY', {
+      started: w.working + w.submitted + w.timedOut, total: w.total, working: w.working, submitted: w.submitted, timedOut: w.timedOut,
+    });
   }
 
   addableOptions(s: SessionSlot): SelectOption[] {
@@ -262,14 +295,6 @@ export class SessionSlotsComponent {
     return this.participants()
       .filter((p) => !inSlot.has(p.participantId))
       .map((p) => ({ value: p.participantId, label: p.participantId }));
-  }
-
-  noteDraft(s: SessionSlot): string {
-    return this.noteDrafts()[s.id] ?? s.notes ?? '';
-  }
-
-  setNoteDraft(s: SessionSlot, v: string): void {
-    this.noteDrafts.update((d) => ({ ...d, [s.id]: v }));
   }
 
   setAddPick(s: SessionSlot, v: string | null): void {
@@ -302,23 +327,9 @@ export class SessionSlotsComponent {
     await this.reloadSlots();
   }
 
-  async syncMembers(s: SessionSlot): Promise<void> {
-    const res = await this.runOn(s, () => this.api.addSessionSlotAttendees(s.id, { syncGroup: true, skipConflicts: true }));
-    if (res && res.ok) {
-      this.banner.set({ kind: 'ok', key: 'SESSION_SLOTS.SYNCED', params: { n: res.added } });
-      await this.reloadSlots();
-    } else if (res) {
-      this.banner.set({ kind: 'warn', key: 'SESSION_SLOTS.ERR_GENERIC', params: {} });
-    }
-  }
-
   async removeAttendee(s: SessionSlot, guid: string): Promise<void> {
     await this.runOn(s, () => this.api.removeSessionSlotAttendee(s.id, guid));
     await this.reloadSlots();
-  }
-
-  tagValue(s: SessionSlot): string {
-    return s.tags.length ? s.tags[0] : '';
   }
 
   tagLabel(id: string): string {
@@ -329,24 +340,28 @@ export class SessionSlotsComponent {
     return predefinedTagTone(id) ?? 'neutral';
   }
 
-  /** The slot whose note was just saved (shows "Saved" for a moment). */
-  readonly noteSavedFor = signal<number | null>(null);
-
-  async saveNotes(s: SessionSlot, tag?: string): Promise<void> {
-    const tags = tag === undefined ? s.tags : tag ? [tag] : [];
-    const done = await this.runOn(s, async () => { await this.api.updateSessionSlotNotesTags(s.id, this.noteDraft(s).trim() || null, tags); return true; });
-    await this.reloadSlots();
-    if (done) {
-      this.noteDrafts.update((d) => { const { [s.id]: _gone, ...rest } = d; return rest; });
-      this.noteSavedFor.set(s.id);
-      setTimeout(() => { if (this.noteSavedFor() === s.id) this.noteSavedFor.set(null); }, 2500);
-    }
+  tagText(t: { labelSr: string; labelEn: string }): string {
+    return this.translate.currentLang === 'en' ? t.labelEn : t.labelSr;
   }
 
-  /** Leaving the box saves it, so a note is never lost by moving on. */
-  async saveNotesIfChanged(s: SessionSlot): Promise<void> {
-    if (this.noteDraft(s).trim() === (s.notes ?? '').trim()) return;
-    await this.saveNotes(s);
+  toggleTagPicker(s: SessionSlot): void {
+    this.customTag.set('');
+    this.tagPickerFor.set(this.tagPickerFor() === s.id ? null : s.id);
+  }
+
+  readonly customTagValid = computed(() => /^[\p{L}\p{N} _-]{1,30}$/u.test(this.customTag().trim()));
+
+  /** One tag per termin: choosing replaces it, null removes it. */
+  async setTag(s: SessionSlot, tag: string | null): Promise<void> {
+    await this.runOn(s, () => this.api.updateSessionSlotTags(s.id, tag ? [tag] : []));
+    this.tagPickerFor.set(null);
+    this.customTag.set('');
+    await this.refreshQuietly();
+  }
+
+  async applyCustomTag(s: SessionSlot): Promise<void> {
+    if (!this.customTagValid()) return;
+    await this.setTag(s, this.customTag().trim());
   }
 
   async remove(s: SessionSlot): Promise<void> {
@@ -363,6 +378,7 @@ export class SessionSlotsComponent {
       case 'NO_ATTENDEES': return 'SESSION_SLOTS.ERR_NO_ATTENDEES';
       case 'ALREADY_SCHEDULED': return 'SESSION_SLOTS.ERR_ALREADY_SCHEDULED';
       case 'INSUFFICIENT_ROLE': return 'SESSION_SLOTS.ERR_ROLE';
+      case 'BOOKING_MANAGED': return 'SESSION_SLOTS.ERR_BOOKING_MANAGED';
       default: return 'SESSION_SLOTS.ERR_GENERIC';
     }
   }
