@@ -199,6 +199,13 @@
                   </div>
                 }
                 @if (step.config.taskKind === 'CODE_REVIEW' && isLab(step)) {
+                  @if (step.config.sequencePool) {
+                  <div class="field-group" data-testid="sequence-pool">
+                    <label class="field-label">{{ 'PROTOCOL.POOL_TITLE' | translate }}</label>
+                    <p class="field-hint">{{ 'PROTOCOL.POOL_HINT' | translate: poolInfo(step) }}</p>
+                    <p class="field-hint">{{ poolInfo(step).prs }}</p>
+                  </div>
+                  } @else {
                   <div class="field-group lab-sequences">
                     <label class="field-label">{{ 'PROTOCOL.REVIEW_SEQUENCES' | translate }}</label>
                     <p class="field-hint">{{ 'PROTOCOL.REVIEW_SEQUENCES_HINT' | translate }}</p>
@@ -243,6 +250,7 @@
                       </div>
                     }
                   </div>
+                  }
                   <div class="field-group">
                     <label class="field-label">{{ 'PROTOCOL.REVIEW_MIN_GAP' | translate }}</label>
                     <input type="number" class="text-input gap-input" min="0" max="10080" step="1" [disabled]="isLocked(step)" [ngModel]="step.config.minGapMinutes" (ngModelChange)="setMinGap(i, $event)" />

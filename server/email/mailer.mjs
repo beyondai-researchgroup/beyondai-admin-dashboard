@@ -97,6 +97,9 @@ function getSmtpTransporter() {
  * Research Group", so every pre-existing caller is unaffected.
  */
 export async function sendMail({ to, subject, html, fromName, relayKey }) {
+  // A lab server works on a mirror of the online database: e-mail is sent from the online portal only.
+  if (process.env.LAB_SYNC_REMOTE_URL) throw new Error('E-mail is disabled on the lab server');
+
   // Strip quotes/CR/LF — fromName can come from researcher-supplied free text
   // (Research.EmailSenderName), so this is header-injection/format defense, not just cosmetic.
   const cleaned = fromName?.replace(/["\r\n]/g, '').trim();

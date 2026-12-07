@@ -16,6 +16,7 @@ import reviewQueueRoutes from './review-queue/routes.mjs';
 import eegRoutes from './eeg/routes.mjs';
 import eegLiveRoutes from './eeg-live/routes.mjs';
 import eegRecorderRoutes from './eeg-recorder/routes.mjs';
+import labSyncRoutes from './lab-sync/routes.mjs';
 import activityLogRoutes from './activity-log/routes.mjs';
 import studyConfigRoutes from './study-config/routes.mjs';
 import consentSectionsRoutes from './consent-sections/routes.mjs';
@@ -79,6 +80,8 @@ app.use('/api/admin/eeg', eegRoutes);
 app.use('/api/admin/eeg-live', eegLiveRoutes);
 // The recorder on the lab laptop uploads each session's CSV by itself (shared secret, no researcher login). Mounted before express.json would matter: it reads the raw body.
 app.use('/api/eeg-recorder', eegRecorderRoutes);
+// Lab server only (local database): pull a research from the online database, push lab results back.
+app.use('/api/admin/lab-sync', labSyncRoutes);
 app.use('/api/admin/activity-log', activityLogRoutes);
 app.use('/api/admin/study-config', studyConfigRoutes);
 app.use('/api/admin/consent-sections', consentSectionsRoutes);
@@ -147,9 +150,12 @@ if (!process.env.VERCEL) {
   // Live EEG feed (websocket): needs a long-lived process, so it exists only here, never in the Vercel function.
   const { attachEegLive } = await import('./eeg-live/hub.mjs');
   attachEegLive(server);
-  startSessionReminderJob();
-  // Local dev: the queue drains once a minute by itself (on Vercel the scheduled call does it).
-  setInterval(() => { drainOutbox(getDb()).catch((err) => console.error('[mail-outbox] timer drain failed:', err)); }, 60_000).unref?.();
+  // A lab server mirrors online data: it never sends e-mail or reminders, the online portal does.
+  if (!process.env.LAB_SYNC_REMOTE_URL) {
+    startSessionReminderJob();
+    // Local dev: the queue drains once a minute by itself (on Vercel the scheduled call does it).
+    setInterval(() => { drainOutbox(getDb()).catch((err) => console.error('[mail-outbox] timer drain failed:', err)); }, 60_000).unref?.();
+  }
 }
 
 export default app;

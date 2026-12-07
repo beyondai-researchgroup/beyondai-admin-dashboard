@@ -6,6 +6,7 @@ import { AdminApiService, ProtocolMatrix, ProtocolMatrixParticipant, SessionResu
 import { ScopeService } from '../services/scope.service';
 import { LoadingSpinnerComponent } from '../shared/loading-spinner/loading-spinner.component';
 import { SessionResultComponent } from '../protocol-participants/session-result.component';
+import { LabSyncComponent } from './lab-sync.component';
 
 type LabRow = NonNullable<ProtocolMatrixParticipant['lab']>[number];
 
@@ -17,7 +18,7 @@ type LabRow = NonNullable<ProtocolMatrixParticipant['lab']>[number];
 @Component({
   selector: 'app-lab-sessions',
   standalone: true,
-  imports: [RouterLink, TranslateModule, LoadingSpinnerComponent, SessionResultComponent],
+  imports: [RouterLink, TranslateModule, LoadingSpinnerComponent, SessionResultComponent, LabSyncComponent],
   templateUrl: './lab-sessions.component.html',
   styleUrl: './lab-sessions.component.scss',
 })
@@ -42,6 +43,12 @@ export class LabSessionsComponent {
       if (id != null && !document.hidden && this.busyKey() == null) void this.load(id, true);
     }, 4000);
     inject(DestroyRef).onDestroy(() => clearInterval(timer));
+  }
+
+  /** The lab database was replaced by a fresh copy: read the list again. */
+  reload(): void {
+    const id = this.scope.selectedResearchId();
+    if (id != null) void this.load(id);
   }
 
   async load(researchId: number, silent = false): Promise<void> {

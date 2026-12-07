@@ -328,6 +328,13 @@ export class ProtocolComponent implements OnDestroy {
   readonly latinPrA = signal<number | null>(null);
   readonly latinPrB = signal<number | null>(null);
 
+  /** Numbers for the pool design: every participant draws two different PRs, the two modes in a random order. */
+  poolInfo(step: StepVm): { prs: string; count: number; combos: number } {
+    const ids = step.config.sequencePool?.prConfigIds ?? [];
+    const label = new Map(this.prOptions().map((o) => [Number(o.value), o.label]));
+    return { prs: ids.map((id) => label.get(id) ?? '#' + id).join(', '), count: ids.length, combos: ids.length * (ids.length - 1) * 2 };
+  }
+
   isLab(step: StepVm): boolean {
     return step.config.labMode === true;
   }
@@ -508,11 +515,12 @@ export class ProtocolComponent implements OnDestroy {
     return this.steps().slice(0, index).some((x) => x.stepType === 'EXPERIMENT' && x.config.labMode === true);
   }
 
-  /** When an interview takes place: in the protocol's order, or between the two lab sessions / after them. */
+  /** When an interview takes place: in the protocol's order, or before, between or after the two lab sessions. */
   readonly interviewWhenOptions = computed<SelectOption[]>(() => {
     this.lang();
     return [
       { value: '', label: this.translate.instant('PROTOCOL.INTERVIEW_WHEN_ORDER') },
+      { value: 0, label: this.translate.instant('PROTOCOL.INTERVIEW_WHEN_BEFORE_1') },
       { value: 1, label: this.translate.instant('PROTOCOL.INTERVIEW_WHEN_AFTER_1') },
       { value: 2, label: this.translate.instant('PROTOCOL.INTERVIEW_WHEN_AFTER_2') },
     ];
@@ -790,8 +798,8 @@ export class ProtocolComponent implements OnDestroy {
         if (queue.some((q) => !q.prConfigId || !q.mode) || new Set(queue.map((q) => q.prConfigId)).size !== queue.length) return 'PROTOCOL.ERR_QUEUE';
       } else if (s.stepType === 'EXPERIMENT' && s.config.taskKind === 'CODE_REVIEW' && s.config.labMode === true) {
         // Every group needs a sequence with two different PRs; the gap is a whole number of minutes.
-        const needed = this.groups().filter((g) => g.id != null);
-        if (!needed.length) return 'PROTOCOL.ERR_SEQUENCE_NO_GROUPS';
+        const needed = s.config.sequencePool ? [] : this.groups().filter((g) => g.id != null);
+        if (!needed.length && !s.config.sequencePool) return 'PROTOCOL.ERR_SEQUENCE_NO_GROUPS';
         for (const g of needed) {
           const q = this.seq(s, g.id);
           if (!q.mode || !q.pr1 || !q.pr2 || q.pr1 === q.pr2) return 'PROTOCOL.ERR_SEQUENCE';

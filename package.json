@@ -9,6 +9,8 @@
     "watch": "ng build --watch --configuration development",
     "test": "ng test",
     "serve:api": "node --env-file=.env.local server/index.mjs",
+    "lab": "node scripts/lab.mjs start",
+    "lab:stop": "node scripts/lab.mjs stop",
     "serve:api:neon": "node --env-file=.env server/index.mjs",
     "hash-password": "node scripts/hash-password.mjs",
     "audit:scope": "node scripts/audit-route-scope.mjs"

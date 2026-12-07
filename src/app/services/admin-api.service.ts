@@ -2652,6 +2652,18 @@ export class AdminApiService {
     return this.req(this.http.get<{ available: boolean; recorderConnected: boolean; connected?: boolean; lastFrameAgeMs: number | null }>('/api/admin/eeg-live/status'));
   }
 
+  getLabSyncStatus(): Promise<LabSyncStatus> {
+    return this.req(this.http.get<LabSyncStatus>('/api/admin/lab-sync'));
+  }
+
+  pullLabResearch(researchId: number, discard: boolean): Promise<{ ok: boolean; participants: number }> {
+    return this.req(this.http.post<{ ok: boolean; participants: number }>(`/api/admin/lab-sync/pull/${researchId}`, { discard }));
+  }
+
+  pushLabResults(): Promise<{ ok: boolean; pushed: number; skipped: unknown[] }> {
+    return this.req(this.http.post<{ ok: boolean; pushed: number; skipped: unknown[] }>('/api/admin/lab-sync/push', {}));
+  }
+
   getOverviewStats(researchId: number): Promise<OverviewStats> {
     return this.req(this.http.get<OverviewStats>(`/api/admin/overview-stats/${researchId}`));
   }
@@ -3348,7 +3360,7 @@ export interface ReviewAssignmentSession {
 export interface ReviewAssignment {
   sessions: ReviewAssignmentSession[] | null;
   /** Why nothing (or only part) can be shown: NO_GROUP, NO_SEQUENCE, NO_MODE, NO_PR. */
-  reason: 'NO_GROUP' | 'NO_SEQUENCE' | 'NO_MODE' | 'NO_PR' | null;
+  reason: 'NO_GROUP' | 'NO_SEQUENCE' | 'NO_MODE' | 'NO_PR' | 'NOT_DRAWN' | null;
 }
 
 export interface ProtocolMatrix {
@@ -3551,6 +3563,8 @@ export interface ProtocolStepConfig {
   /** Code Review, laboratory design: one two-session sequence per group (mode + PR of each session); the researcher opens the sessions in the lab. */
   labMode?: boolean;
   sequenceByGroup?: ReviewSequence[];
+  /** Code Review, laboratory design without fixed sequences: each participant draws from every combination of these PRs and two modes. */
+  sequencePool?: { prConfigIds: number[]; modes: ReviewMode[] };
   /** Code Review, review queue: one person reviews several PRs one after another, each started by themselves (nothing is e-mailed, no NASA-TLX). */
   reviewQueue?: ReviewQueueItem[];
   /** Minimum time between the end of the first session and the opening of the second. */
@@ -3803,4 +3817,13 @@ export interface QuestionnaireBody {
   titleEn: string;
   kind?: QuestionnaireKind;
   items: QuestionnaireItem[];
+}
+
+/** State of a lab server (local database); every other server answers only `enabled: false`. */
+export interface LabSyncStatus {
+  enabled: boolean;
+  researchId?: number | null;
+  pulledAt?: string | null;
+  pushedAt?: string | null;
+  pending?: { total: number; participants: { participantId: string; tables: Record<string, number> }[] };
 }

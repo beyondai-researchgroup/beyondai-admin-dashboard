@@ -1,4 +1,5 @@
 import { reviewPlan } from './engine.mjs';
+import { hasPool } from './sequence-pool.mjs';
 
 // What each participant of a PROTOCOL research with a Code Review step is assigned: for every review session the PR and the mode. It is known as soon as the
 // participant has a group (the lab design keys the sequence by group; the simple design takes the mode from the group or the default and the PR from the
@@ -48,6 +49,8 @@ export function reviewAssignmentOf({ step, participant, existing, prLabel, labSt
     }).filter(Boolean);
     if (sessions.length) return { sessions, reason: null };
   }
+  // Pool design: nothing is known until the protocol is started (the draw happens then).
+  if (!plan && hasPool(cfg)) return { sessions: null, reason: 'NOT_DRAWN' };
   if (!plan) {
     const seqDesign = Array.isArray(cfg.sequenceByGroup) && cfg.sequenceByGroup.length > 0;
     if (participant.GroupId == null && (seqDesign || (cfg.modeByGroup ?? []).length)) return { sessions: null, reason: 'NO_GROUP' };

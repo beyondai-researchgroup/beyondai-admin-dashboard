@@ -3,6 +3,8 @@
   <p class="page-subtitle">{{ 'LAB_SESSIONS.SUBTITLE' | translate }}</p>
 </div>
 
+<app-lab-sync (changed)="reload()" />
+
 @if (loading() && !matrix()) {
   <app-loading-spinner />
 } @else if (matrix()) {

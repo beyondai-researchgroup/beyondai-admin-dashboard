@@ -55,6 +55,7 @@ async function claim(sql, n) {
 export async function drainOutbox(sql, { budgetMs = 40_000 } = {}) {
   const started = Date.now();
   const result = { sent: 0, failed: 0, deferred: 0, limitReached: false, stoppedByQuota: false };
+  if (process.env.LAB_SYNC_REMOTE_URL) return result; // lab server: nothing leaves this database
   const limit = dailyLimit();
   let used = await sentLast24h(sql);
   while (Date.now() - started < budgetMs) {

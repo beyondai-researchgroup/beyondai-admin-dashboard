@@ -118,13 +118,17 @@ export function computeLabStates(rows, step, now = new Date(), intro = null) {
  *   sessions      computeLabStates() rows of the two sessions, each with decidedAt / tlxAt / postAt
  *   intro         the Intro tutorial row ({ openedAt, decidedAt, tlxAt, finishedAt }) or null
  *   bookingAfter1 the step booked right after the first session ({ stepId, done, at }) or null
- *   interviews    interviews the researcher holds after review session N ([{ stepId, after, done, at, draft }]); they come before the next session
+ *   interviews    interviews the researcher holds after review session N, 0 = before the first ([{ stepId, after, done, at, draft }])
  *   closing       steps filled in right after the second session ([{ stepId, done, at, onSite }])
  */
 export function computeLabSubSteps({ labStep, sessions, intro, bookingAfter1, interviews = [], closing }) {
   const out = [];
   const add = (key, done, at, extra = {}) => out.push({ key, state: done ? 'DONE' : 'WAITING', at: done ? at ?? null : null, ...extra });
   const baseline = needsBaseline(labStep);
+  const addInterviews = (after) => {
+    for (const iv of interviews.filter((x) => x.after === after)) add('INTERVIEW', iv.done, iv.at, { stepId: iv.stepId, draft: iv.draft === true });
+  };
+  addInterviews(0);
   if (labStep.Config?.labIntro === true) {
     add('INTRO_OPEN', !!intro?.openedAt, intro?.openedAt, { sessionId: intro?.sessionId ?? null, action: intro && !intro.openedAt && !intro.isFinished && intro.sessionId != null ? 'OPEN' : null });
     add('INTRO', !!intro?.decidedAt, intro?.decidedAt);
@@ -140,7 +144,7 @@ export function computeLabSubSteps({ labStep, sessions, intro, bookingAfter1, in
     add('TLX', !!s.tlxAt, s.tlxAt, { order, sessionId: s.sessionId });
     add('POST', !!s.postAt, s.postAt, { order, sessionId: s.sessionId });
     if (i === 0 && bookingAfter1) add('BOOKING', bookingAfter1.done, bookingAfter1.at, { stepId: bookingAfter1.stepId, slotAt: bookingAfter1.slotAt ?? null });
-    for (const iv of interviews.filter((x) => x.after === i + 1)) add('INTERVIEW', iv.done, iv.at, { stepId: iv.stepId, draft: iv.draft === true });
+    addInterviews(i + 1);
   });
   for (const c of closing ?? []) add('FINAL', c.done, c.at, { stepId: c.stepId, onSite: c.onSite === true });
   // The first part that is not done is where the participant is now; the rest still wait.

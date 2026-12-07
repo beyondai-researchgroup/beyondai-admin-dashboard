@@ -14,6 +14,11 @@ import { parseVideoUrl } from './video-url.mjs';
 // original BeyondAI flow, incl. the study in progress) is rejected here with NOT_PROTOCOL, so this
 // router can never touch it. The participant never sees the protocol — only the researcher does.
 const router = Router();
+// The stored config comes back from jsonb with its keys reordered, so "unchanged" must not depend on the order of the keys.
+const sortKeys = (v) => (Array.isArray(v) ? v.map(sortKeys)
+  : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sortKeys(v[k])])) : v);
+const sameJson = (a, b) => JSON.stringify(sortKeys(a)) === JSON.stringify(sortKeys(b));
+
 router.use(requireAuth);
 
 export const STEP_TYPES = ['CONSENT', 'DEMOGRAPHIC', 'QUESTIONNAIRE', 'REI40', 'BIGFIVE', 'NASA_TLX', 'EXTERNAL_LINK', 'MESSAGE', 'MANUAL', 'EXPERIMENT', 'SLOT_BOOKING', 'MATERIAL'];
@@ -160,8 +165,10 @@ function normalizeStep(raw) {
     }
     questionnaireByGroup.sort((a, b) => a.groupId - b.groupId);
     // Filled right after review session 1 or 2 ends (e.g. the post-experiment questionnaire after the last session).
-    const afterN = Number(raw.config?.afterReviewSession);
-    if (afterN === 1 || afterN === 2) step.config = { ...step.config, afterReviewSession: afterN };
+    // 0 = "before the first session": only an interview can say that (it is dropped from any other questionnaire below).
+    const afterRaw = raw.config?.afterReviewSession;
+    const afterN = Number(afterRaw);
+    if (afterN === 1 || afterN === 2 || afterRaw === 0) step.config = { ...step.config, afterReviewSession: afterN };
     if (raw.config?.byGroup === true) step.config = { ...step.config, byGroup: true };
     if (questionnaireByGroup.length) step.config = { ...step.config, questionnaireByGroup };
   } else if (raw.questionnaireId != null) {
@@ -195,6 +202,21 @@ function normalizeStep(raw) {
         reviewQueue.push({ prConfigId: pr, mode: q.mode });
       }
       step.config = { taskKind, reviewQueue, defaultMode: reviewQueue[0].mode, modeByGroup: [], includeIntro: false };
+    } else if (taskKind === 'CODE_REVIEW' && cfg.labMode === true && cfg.sequencePool) {
+      // Laboratory design without fixed sequences: each participant draws two different PRs and the two modes in a random order,
+      // and no combination repeats before all have been used. No groups involved.
+      const prConfigIds = [...new Set((Array.isArray(cfg.sequencePool.prConfigIds) ? cfg.sequencePool.prConfigIds : []).map(Number))].sort((a, b) => a - b);
+      if (prConfigIds.length < 2 || prConfigIds.some((n) => !Number.isInteger(n) || n <= 0)) return { error: 'A sequence pool needs at least two PRs' };
+      const modes = Array.isArray(cfg.sequencePool.modes) ? cfg.sequencePool.modes : [];
+      if (modes.length !== 2 || modes[0] === modes[1] || modes.some((m) => !SEQUENCE_MODES.includes(m))) return { error: 'A sequence pool needs two different modes' };
+      const gap = cfg.minGapMinutes == null ? DEFAULT_MIN_GAP_MINUTES : Number(cfg.minGapMinutes);
+      if (!Number.isInteger(gap) || gap < 0 || gap > MAX_MIN_GAP_MINUTES) return { error: `minGapMinutes must be an integer from 0 to ${MAX_MIN_GAP_MINUTES}` };
+      step.config = {
+        taskKind, labMode: true, sequencePool: { prConfigIds, modes: [...modes] }, minGapMinutes: gap, baseline: cfg.baseline !== false,
+        ...(cfg.sendLinkEmail === true ? { sendLinkEmail: true } : {}),
+        ...(cfg.labIntro === true ? { labIntro: true } : {}),
+        defaultMode: modes[0], modeByGroup: [], includeIntro: false,
+      };
     } else if (taskKind === 'CODE_REVIEW' && Array.isArray(cfg.sequenceByGroup) && cfg.sequenceByGroup.length) {
       // Laboratory design (within-subjects): one two-session sequence per group, each session with its own mode and PR. The
       // researcher opens the sessions in the lab, nobody is e-mailed a link.
@@ -414,7 +436,7 @@ router.put('/:researchId', async (req, res) => {
       }
       // An interview questionnaire is filled in by the researcher, never by the participant: the step carries `interview: true`,
       // is always delivered by hand (nothing is e-mailed or linked), and cannot open "right away", on site or per group. The only
-      // timing it keeps is "after review session N" (e.g. the interview before the second session).
+      // timing it keeps is "after review session N" (e.g. the interview before the second session; N = 0 is before the first one).
       const interviewIds = new Set((await sql`SELECT "Id" FROM "Questionnaire" WHERE "ResearchId" = ${researchId} AND "Kind" = 'INTERVIEW' AND "Id" = ANY(${qIds})`).map((r) => r.Id));
       if (interviewIds.size) {
         for (const s of normalized) {
@@ -429,6 +451,10 @@ router.put('/:researchId', async (req, res) => {
           s.delayDays = null;
         }
       }
+    }
+
+    for (const s of normalized) {
+      if (s.config?.afterReviewSession === 0 && s.config.interview !== true) delete s.config.afterReviewSession;
     }
 
     // "Open immediately" only makes sense for a questionnaire that comes right after the task (a table, a programming task or the
@@ -477,7 +503,7 @@ router.put('/:researchId', async (req, res) => {
     }
 
     // The PRs named in a lab sequence must be (non-intro) PR tasks of this research.
-    const sequencePrIds = [...new Set(normalized.flatMap((s) => (s.config?.sequenceByGroup ?? []).flatMap((q) => q.sessions.map((x) => x.prConfigId))))];
+    const sequencePrIds = [...new Set(normalized.flatMap((s) => [...(s.config?.sequenceByGroup ?? []).flatMap((q) => q.sessions.map((x) => x.prConfigId)), ...(s.config?.sequencePool?.prConfigIds ?? [])]))];
     if (sequencePrIds.length) {
       const ownPr = await sql`SELECT "Id" FROM "ResearchPrConfig" WHERE "ResearchId" = ${researchId} AND "IsIntro" = FALSE AND "Id" = ANY(${sequencePrIds})`;
       if (ownPr.length !== sequencePrIds.length) {
@@ -523,17 +549,17 @@ router.put('/:researchId', async (req, res) => {
       // decide which sessions were created for people — can no longer change.
       const kindChanged = s.stepType === 'EXPERIMENT' && prev.StepType === 'EXPERIMENT'
         && (prev.Config?.taskKind !== s.config.taskKind
-          || (s.config.taskKind === 'CODE_REVIEW' && JSON.stringify(prev.Config) !== JSON.stringify(s.config)));
+          || (s.config.taskKind === 'CODE_REVIEW' && !sameJson(prev.Config, s.config)));
       // Same for a questionnaire step: once anyone received it, its default and per-group questionnaires are fixed
       // (a link already sent resolves to the participant's questionnaire when opened, so it must not change underneath them).
       const questionnaireChoiceChanged = s.stepType === 'QUESTIONNAIRE' && prev.StepType === 'QUESTIONNAIRE'
-        && JSON.stringify(prev.Config?.questionnaireByGroup ?? []) !== JSON.stringify(s.config?.questionnaireByGroup ?? []);
+        && !sameJson(prev.Config?.questionnaireByGroup ?? [], s.config?.questionnaireByGroup ?? []);
       // A booking step's distribution decides whether participants were mailed a personal link: fixed once anyone has the step.
       const distributionChanged = s.stepType === 'SLOT_BOOKING' && prev.StepType === 'SLOT_BOOKING'
         && prev.Config?.distribution !== s.config.distribution;
       // The material a participant was shown (video, texts, whether the video has to be watched to the end) is fixed once anyone received it.
       const materialChanged = s.stepType === 'MATERIAL' && prev.StepType === 'MATERIAL'
-        && JSON.stringify(prev.Config) !== JSON.stringify(s.config);
+        && !sameJson(prev.Config, s.config);
       if (isStarted(s.id) && (prev.StepType !== s.stepType || prev.QuestionnaireId !== s.questionnaireId || kindChanged || questionnaireChoiceChanged || distributionChanged || materialChanged)) {
         res.status(409).json({ error: 'PROTOCOL_LOCKED', reason: 'STEP_HAS_PROGRESS', stepId: s.id });
         return;

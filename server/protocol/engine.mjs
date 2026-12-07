@@ -4,6 +4,7 @@ import { buildProtocolStepEmail } from '../email/protocolStepEmail.mjs';
 import { resolveBranding } from '../email/branding.mjs';
 import { resolveSheetWorkbook, upsertSheetLink, loadSheetsWindow, sheetLinkExpiry } from '../sheets/resolve.mjs';
 import { resolveCodeTemplate, upsertCodeLink } from '../code/resolve.mjs';
+import { hasPool, pickCombo } from './sequence-pool.mjs';
 
 // Research-protocol engine (2026-10). Decides, for ONE participant of a PROTOCOL research, which step
 // is next and delivers it: it detects completed steps, then (for the first step that is not done)
@@ -53,6 +54,8 @@ export const isLabCodeReview = (step) => step.StepType === 'EXPERIMENT' && step.
 /** Default minimum time between the end of the first session and the opening of the second. */
 export const DEFAULT_MIN_GAP_MINUTES = 120;
 
+const MODE_BY_SESSION = Object.fromEntries(Object.entries(REVIEW_SESSION_BY_MODE).map(([mode, id]) => [id, mode]));
+
 /**
  * The sessions a Code Review step creates for one participant: the review mode comes from their group's override, else the
  * step's default; an optional Intro (practice) session comes first. null when no mode can be resolved.
@@ -66,6 +69,15 @@ export function reviewPlan(step, participant) {
       mode: cfg.reviewQueue[0].mode, queue: true,
       sessions: cfg.reviewQueue.map((q, i) => ({ sessionId: QUEUE_SESSION_BASE + i, seq: i + 1, prConfigId: q.prConfigId, mode: q.mode })),
     };
+  }
+  // Two sessions drawn from every combination of PRs and modes (sequence-pool.mjs): what was drawn is in the participant's session rows
+  // (participant.ReviewRows); null until the draw.
+  if (hasPool(cfg)) {
+    const rows = participant.ReviewRows ?? [];
+    if (rows.length < 2) return null;
+    const sessions = rows.map((r) => ({ sessionId: r.SessionId, seq: r.SequenceOrder, prConfigId: r.PrConfigId }));
+    if (cfg.labIntro === true) sessions.unshift({ sessionId: 1, seq: 0, prConfigId: null });
+    return { mode: MODE_BY_SESSION[rows[0].SessionId], sequence: true, sessions };
   }
   // Two-session design (within-subjects): the participant's group IS their sequence, each sequence names the mode and the PR of
   // both sessions. No Intro session (the introduction is a video + PDF step). null when the group has no sequence.
@@ -129,6 +141,7 @@ async function loadContext(sql, participantGuid) {
     SELECT "StepId","Status","ScheduledFor","SentAt","CompletedAt","CompletedBy"
     FROM "ParticipantProtocolStep" WHERE "ParticipantGuid" = ${participantGuid}
   `;
+  participant.ReviewRows = await labRows(sql, participantGuid);
   return { participant, research, steps, progress: new Map(rows.map((r) => [r.StepId, r])) };
 }
 
@@ -180,8 +193,36 @@ async function isDone(sql, step, participant) {
 /** True for an EXPERIMENT step whose page is rendered by the forms app (a Google Form shown as an external link). */
 const isFormsExperiment = (step) => step.StepType === 'EXPERIMENT' && step.Config?.taskKind === 'GOOGLE_FORM';
 
+/** The participant's compared review sessions (not the Intro, not a review queue), in their order. */
+const labRows = (sql, guid) => sql`
+  SELECT "SessionId","SequenceOrder","PrConfigId" FROM "ParticipantSession"
+  WHERE "ParticipantGuid" = ${guid} AND "SequenceOrder" > 0 AND "SessionId" <> 1 AND "ReviewMode" IS NULL ORDER BY "SequenceOrder"
+`;
+
+/**
+ * The participant's two sessions in the pool design: what they already have, else a new draw. A combination counts as used while somebody
+ * who is neither excluded nor a test participant holds it.
+ */
+async function drawFromPool(sql, ctx, cfg) {
+  const own = await labRows(sql, ctx.participant.Guid);
+  if (own.length >= 2) return own;
+  const taken = await sql`
+    SELECT a."PrConfigId" AS "Pr1", a."SessionId" AS "S1", b."PrConfigId" AS "Pr2", b."SessionId" AS "S2"
+    FROM "Participant" p
+    JOIN "ParticipantSession" a ON a."ParticipantGuid" = p."Guid" AND a."SequenceOrder" = 1 AND a."SessionId" <> 1 AND a."ReviewMode" IS NULL
+    JOIN "ParticipantSession" b ON b."ParticipantGuid" = p."Guid" AND b."SequenceOrder" = 2 AND b."ReviewMode" IS NULL
+    WHERE p."ResearchId" = ${ctx.research.Id} AND p."ExcludedAt" IS NULL AND p."IsTestParticipant" IS NOT TRUE AND p."Guid" <> ${ctx.participant.Guid}
+  `;
+  const combo = pickCombo(cfg.sequencePool, taken.map((t) => ({ pr1: t.Pr1, mode1: MODE_BY_SESSION[t.S1], pr2: t.Pr2, mode2: MODE_BY_SESSION[t.S2] })));
+  return [
+    { SessionId: REVIEW_SESSION_BY_MODE[combo.mode1], SequenceOrder: 1, PrConfigId: combo.pr1 },
+    { SessionId: REVIEW_SESSION_BY_MODE[combo.mode2], SequenceOrder: 2, PrConfigId: combo.pr2 },
+  ];
+}
+
 /** Creates (or refreshes, while unfinished) the participant's session rows for a Code Review step. */
 async function ensureReviewSessions(sql, ctx, step) {
+  if (hasPool(step.Config)) ctx.participant.ReviewRows = await drawFromPool(sql, ctx, step.Config);
   const plan = reviewPlan(step, ctx.participant);
   for (const s of plan.sessions) {
     await sql`
@@ -250,8 +291,8 @@ async function experimentBlocker(sql, ctx, step) {
     // Review queue: the PRs and modes are in the step's config, nothing is needed on the participant.
     if (hasQueue(step.Config)) return plan ? null : 'NO_MODE';
     // Sequence design: the participant's group must have a sequence (its PRs live in the sequence, not on the participant).
-    if (hasSequences(step.Config)) {
-      if (!plan) return 'NO_SEQUENCE';
+    if (hasSequences(step.Config) || hasPool(step.Config)) {
+      if (!plan && !hasPool(step.Config)) return 'NO_SEQUENCE';
       if (step.Config?.labIntro === true) {
         const intro = await sql`SELECT 1 FROM "ResearchPrConfig" WHERE "ResearchId" = ${ctx.research.Id} AND "IsIntro" = TRUE LIMIT 1`;
         if (!intro.length) return 'NO_INTRO_PR';
@@ -658,9 +699,11 @@ export async function missingPrerequisites(sql, participantGuid, { sessionOrdina
     missing.push({ titleSr: step.TitleSr, titleEn: step.TitleEn, stepType: step.StepType });
   }
   // An interview held "after review session N" (that is, before session N + 1) has to be done before that later session opens.
+  // N = 0 is the conversation before the first session: it gates that one only, so it never holds back somebody who is already past it.
   for (const step of ctx.steps.slice(labIdx + 1)) {
     const n = step.Config?.afterReviewSession;
-    if (!isInterview(step) || !n || n >= sessionOrdinal) continue;
+    if (!isInterview(step) || n == null) continue;
+    if (n === 0 ? sessionOrdinal !== 1 : n >= sessionOrdinal) continue;
     const st = ctx.progress.get(step.Id)?.Status;
     if (isFinishedStatus(st) || await isDone(sql, step, ctx.participant)) continue;
     missing.push({ titleSr: step.TitleSr, titleEn: step.TitleEn, stepType: step.StepType });
@@ -735,6 +778,11 @@ export async function advanceParticipant(sql, participantGuid, { start = false, 
   if (ctx.progress.size === 0 && ctx.participant.ResearchTaskId == null) {
     const t = await sql`SELECT COUNT(*)::int AS n FROM "ResearchTask" WHERE "ResearchId" = ${ctx.research.Id}`;
     if (t[0].n >= 2) return { ok: false, reason: 'TASK_REQUIRED', sent: [], current: null, finished: false };
+  }
+  // The pool design draws at the start, so the assignment is fixed (and visible to the researcher) long before the lab day.
+  if (ctx.progress.size === 0) {
+    const pooled = ctx.steps.find((s) => isLabCodeReview(s) && hasPool(s.Config));
+    if (pooled) await ensureReviewSessions(sql, ctx, pooled);
   }
 
   // A participant's language is locked the first time it is known; default it from the research so

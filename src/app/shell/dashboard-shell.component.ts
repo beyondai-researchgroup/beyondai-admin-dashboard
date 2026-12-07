@@ -138,7 +138,8 @@ export class DashboardShellComponent implements OnInit {
     if (r.isSuperAdmin) {
       await this.store.ensureLoaded();
       const list = this.store.researches();
-      if (this.scope.selectedResearchId() == null && list.length) {
+      // Also when the remembered research is not in this database (e.g. the lab database holds a single one).
+      if (list.length && !list.some((res) => res.id === this.scope.selectedResearchId())) {
         this.scope.select(list[0].id);
       }
     } else if (r.researches.length === 1) {
