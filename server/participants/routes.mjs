@@ -15,6 +15,7 @@ import { toCsv } from '../results/csv.mjs';
 import { assignParticipantCodes } from './code.mjs';
 import { planAssignment, applyAssignment, summarize } from '../research-design/assign.mjs';
 import { syncSlotMembership } from '../session-slots/membership.mjs';
+import { platformUrl } from '../app-urls.mjs';
 
 const router = Router();
 router.use(requireAuth);
@@ -25,10 +26,10 @@ const MAX_NAME_LENGTH = 100;
 const MAX_EMAIL_LENGTH = 255;
 
 const TOKEN_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days (2026-10-02 follow-up, was 24h) — same default as the Consent app's initial issue
-const REI40_APP_URL = process.env.REI40_APP_URL || 'http://localhost:4300';
-const BIGFIVE_APP_URL = process.env.BIGFIVE_APP_URL || 'http://localhost:4301';
-const NASA_TLX_APP_URL = process.env.NASA_TLX_APP_URL || 'http://localhost:4201';
-const TASK_APP_URL = process.env.TASK_APP_URL || 'http://localhost:4304';
+const REI40_APP_URL = platformUrl('REI40_APP_URL');
+const BIGFIVE_APP_URL = platformUrl('BIGFIVE_APP_URL');
+const NASA_TLX_APP_URL = platformUrl('NASA_TLX_APP_URL');
+const TASK_APP_URL = platformUrl('TASK_APP_URL');
 
 function generateToken() {
   return crypto.randomBytes(24).toString('base64url');
@@ -320,9 +321,9 @@ router.get('/code-key', async (req, res) => {
   }
 });
 
-const CODE_REVIEW_APP_URL = process.env.CODE_REVIEW_APP_URL || 'http://localhost:4202';
-const CONSENT_APP_URL = process.env.CONSENT_APP_URL || 'http://localhost:4303';
-const DEMOGRAPHIC_APP_URL = process.env.DEMOGRAPHIC_APP_URL || 'http://localhost:4305';
+const CODE_REVIEW_APP_URL = platformUrl('CODE_REVIEW_APP_URL');
+const CONSENT_APP_URL = platformUrl('CONSENT_APP_URL');
+const DEMOGRAPHIC_APP_URL = platformUrl('DEMOGRAPHIC_APP_URL');
 // Code Review's personal link is meant to be reused for the participant's whole study run
 // (Intro, both experimental sessions, and every NASA-TLX handoff round-trip in between) —
 // effectively permanent (2026-10-02 follow-up, was 90 days) so it never expires mid-study; a

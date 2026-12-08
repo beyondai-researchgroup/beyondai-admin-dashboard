@@ -11,6 +11,7 @@ import { buildProtocolStepEmail } from '../email/protocolStepEmail.mjs';
 import { ZipArchive } from 'archiver';
 import { cleanRichText, MAX_RICH_TEXT } from '../rich-text.mjs';
 import { loadTemplateSlots, pickTemplate, upsertCodeLink } from './resolve.mjs';
+import { platformUrl } from '../app-urls.mjs';
 
 // Admin side of the programming-task app (code-andrejkatin, 2026-11): templates (instructions, starter code, limits)
 // per group x task slot, who has a link / is working / handed in, link minting + emailing, and one participant's work
@@ -24,7 +25,8 @@ const WRITE_ROLES = ['OWNER', 'COLLABORATOR'];
 const MAX_BULK = 200;
 const MAX_CODE = 100_000;
 
-const appUrl = () => (process.env.CODE_APP_URL || 'http://localhost:4308').replace(/\/$/, '');
+// Empty while the app is not published online: the page still opens, but no link can be made (platformUrl throws below).
+const appUrl = () => { try { return platformUrl('CODE_APP_URL'); } catch { return ''; } };
 
 function scopeGuard(req, res, id) {
   try {
@@ -131,7 +133,7 @@ async function mintLink(sql, templateId, participantGuid) {
   const token = crypto.randomBytes(24).toString('base64url');
   const expiresAt = new Date(Date.now() + TOKEN_TTL_MS);
   await upsertCodeLink(sql, { token, templateId, participantGuid, expiresAt });
-  return { url: `${appUrl()}/link/${token}`, expiresAt };
+  return { url: `${platformUrl('CODE_APP_URL')}/link/${token}`, expiresAt };
 }
 
 // ── overview: templates, and every participant with the template they get, link and work status ─────

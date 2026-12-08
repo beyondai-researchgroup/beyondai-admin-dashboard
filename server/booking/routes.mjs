@@ -17,6 +17,7 @@ import { resolveResearchScope, ScopeForbiddenError } from '../scope.mjs';
 import { hasMinRole } from '../roles.mjs';
 import { dateOnly } from '../date-only.mjs';
 import { reconcileBooking } from './mirror.mjs';
+import { platformUrl } from '../app-urls.mjs';
 
 const router = Router();
 router.use(requireAuth);
@@ -32,7 +33,7 @@ const KINDS = ['ONLINE', 'IN_PERSON'];
 // After every change the slots' mirror in the experimental sessions is brought up to date at once (best-effort: a failure never fails the change).
 const syncMirror = (sql, researchId) => reconcileBooking(sql, researchId, { force: true }).catch((err) => console.error('[booking] mirror sync failed:', err));
 
-const bookingUrl = () => (process.env.BOOKING_APP_URL || 'http://localhost:4309').replace(/\/$/, '');
+const bookingUrl = () => platformUrl('BOOKING_APP_URL');
 
 function scopeGuard(req, res, researchId) {
   try {

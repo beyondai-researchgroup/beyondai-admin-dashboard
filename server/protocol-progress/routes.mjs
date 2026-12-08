@@ -10,6 +10,7 @@ import { loadLabStep, labSessionStates, labSessionRowsOfResearch, labIntroRow, c
 import { labCodeReviewUrl, labLinkAvailable } from '../protocol/engine.mjs';
 import { loadSessionResults, resultOfSession } from '../protocol/session-results.mjs';
 import { reviewAssignmentOf, REVIEW_MODES, MODE_ORDER } from '../protocol/review-assignment.mjs';
+import { platformUrl } from '../app-urls.mjs';
 
 // Participant progress through a research's protocol (2026-10) — what the researcher sees and does:
 // a matrix of every participant x step, one participant's timeline with the live link of the step
@@ -27,16 +28,16 @@ const FORMS_STEP_TYPES = ['QUESTIONNAIRE', 'CONSENT', 'EXTERNAL_LINK', 'MATERIAL
 const MODULE_TOKEN_TYPES = { REI40: 'REI40', BIGFIVE: 'BIGFIVE', NASA_TLX: 'NASA_TLX', DEMOGRAPHIC: 'DEMOGRAPHIC' };
 
 const urls = () => ({
-  FORMS: process.env.FORMS_APP_URL || 'http://localhost:4306',
-  REI40: process.env.REI40_APP_URL || 'http://localhost:4300',
-  BIGFIVE: process.env.BIGFIVE_APP_URL || 'http://localhost:4301',
-  NASA_TLX: process.env.NASA_TLX_APP_URL || 'http://localhost:4201',
-  DEMOGRAPHIC: process.env.DEMOGRAPHIC_APP_URL || 'http://localhost:4305',
-  GENERIC_TASK: process.env.TASK_APP_URL || 'http://localhost:4304',
-  CODE_REVIEW: process.env.CODE_REVIEW_APP_URL || 'http://localhost:4202',
-  SHEETS: process.env.SHEETS_APP_URL || 'http://localhost:4307',
-  CODING: process.env.CODE_APP_URL || 'http://localhost:4308',
-  BOOKING: process.env.BOOKING_APP_URL || 'http://localhost:4309',
+  FORMS: platformUrl('FORMS_APP_URL'),
+  REI40: platformUrl('REI40_APP_URL'),
+  BIGFIVE: platformUrl('BIGFIVE_APP_URL'),
+  NASA_TLX: platformUrl('NASA_TLX_APP_URL'),
+  DEMOGRAPHIC: platformUrl('DEMOGRAPHIC_APP_URL'),
+  GENERIC_TASK: platformUrl('TASK_APP_URL'),
+  CODE_REVIEW: platformUrl('CODE_REVIEW_APP_URL'),
+  SHEETS: platformUrl('SHEETS_APP_URL'),
+  get CODING() { return platformUrl('CODE_APP_URL'); },
+  BOOKING: platformUrl('BOOKING_APP_URL'),
 });
 
 function scopeGuard(req, res, id) {

@@ -5,6 +5,7 @@ import { resolveBranding } from '../email/branding.mjs';
 import { resolveSheetWorkbook, upsertSheetLink, loadSheetsWindow, sheetLinkExpiry } from '../sheets/resolve.mjs';
 import { resolveCodeTemplate, upsertCodeLink } from '../code/resolve.mjs';
 import { hasPool, pickCombo } from './sequence-pool.mjs';
+import { platformUrl } from '../app-urls.mjs';
 
 // Research-protocol engine (2026-10). Decides, for ONE participant of a PROTOCOL research, which step
 // is next and delivers it: it detects completed steps, then (for the first step that is not done)
@@ -21,18 +22,18 @@ const TOKEN_TTL_MS = 7 * 24 * 60 * 60 * 1000; // matches every other participant
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 const urls = () => ({
-  FORMS: process.env.FORMS_APP_URL || 'http://localhost:4306',
-  REI40: process.env.REI40_APP_URL || 'http://localhost:4300',
-  BIGFIVE: process.env.BIGFIVE_APP_URL || 'http://localhost:4301',
-  NASA_TLX: process.env.NASA_TLX_APP_URL || 'http://localhost:4201',
-  DEMOGRAPHIC: process.env.DEMOGRAPHIC_APP_URL || 'http://localhost:4305',
-  GENERIC_TASK: process.env.TASK_APP_URL || 'http://localhost:4304',
-  CODE_REVIEW: process.env.CODE_REVIEW_APP_URL || 'http://localhost:4202',
+  FORMS: platformUrl('FORMS_APP_URL'),
+  REI40: platformUrl('REI40_APP_URL'),
+  BIGFIVE: platformUrl('BIGFIVE_APP_URL'),
+  NASA_TLX: platformUrl('NASA_TLX_APP_URL'),
+  DEMOGRAPHIC: platformUrl('DEMOGRAPHIC_APP_URL'),
+  GENERIC_TASK: platformUrl('TASK_APP_URL'),
+  CODE_REVIEW: platformUrl('CODE_REVIEW_APP_URL'),
   // The laboratory laptop's own Code Review app (the sessions run there, next to the EEG device).
-  CODE_REVIEW_LAB: process.env.LAB_CODE_REVIEW_URL || process.env.CODE_REVIEW_APP_URL || 'http://localhost:4202',
-  SHEETS: process.env.SHEETS_APP_URL || 'http://localhost:4307',
-  CODING: process.env.CODE_APP_URL || 'http://localhost:4308',
-  BOOKING: process.env.BOOKING_APP_URL || 'http://localhost:4309',
+  CODE_REVIEW_LAB: process.env.LAB_CODE_REVIEW_URL || platformUrl('CODE_REVIEW_APP_URL'),
+  SHEETS: platformUrl('SHEETS_APP_URL'),
+  get CODING() { return platformUrl('CODE_APP_URL'); },
+  BOOKING: platformUrl('BOOKING_APP_URL'),
 });
 
 const generateToken = () => crypto.randomBytes(24).toString('base64url');

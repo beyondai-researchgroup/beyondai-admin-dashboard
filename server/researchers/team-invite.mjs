@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { buildTeamInviteEmail } from '../email/teamInviteEmail.mjs';
 import { sendMail } from '../email/mailer.mjs';
+import { platformUrl } from '../app-urls.mjs';
 
 // Shared by both write paths that can add an EXISTING researcher to a research they aren't
 // already on (server/researches/routes.mjs's PUT /:id/team/:researcherId, and
@@ -65,7 +66,7 @@ export async function inviteOrAssign(sql, { researcherId, researchId, role, acto
   let emailSent = true;
   if (researcherEmail) {
     try {
-      const appUrl = process.env.ADMIN_DASHBOARD_APP_URL || '';
+      const appUrl = platformUrl('ADMIN_DASHBOARD_APP_URL');
       const acceptUrl = `${appUrl}/accept-team-invite/${token}`;
       const lang = researcherLang === 'en' ? 'en' : 'sr';
       const { subject, html } = buildTeamInviteEmail(lang, { acceptUrl, researchName });

@@ -9,6 +9,7 @@ import { requireAuth } from '../auth/middleware.mjs';
 import { verifyToken } from '../auth/jwt.mjs';
 import { buildAuthUrl, exchangeCode, revokeRefreshToken } from './oauth.mjs';
 import { encrypt, decrypt } from './tokenCrypto.mjs';
+import { platformUrl } from '../app-urls.mjs';
 
 const router = Router();
 
@@ -31,7 +32,7 @@ router.get('/status', requireAuth, async (req, res) => {
 // A real browser navigation (window.location.href = ...), not an XHR — the JWT is passed as a
 // query param since a top-level navigation can't set an Authorization header.
 router.get('/connect', (req, res) => {
-  const appUrl = process.env.ADMIN_DASHBOARD_APP_URL || '';
+  const appUrl = platformUrl('ADMIN_DASHBOARD_APP_URL');
   const token = req.query.token;
   if (typeof token !== 'string' || !token) {
     res.status(401).send('Missing token');
@@ -61,7 +62,7 @@ router.get('/connect', (req, res) => {
 // Google redirects here after consent. Public — no requireAuth possible (Google, not our
 // frontend, is the caller) — the signed, short-lived `state` value is what authenticates this.
 router.get('/oauth2callback', async (req, res) => {
-  const appUrl = process.env.ADMIN_DASHBOARD_APP_URL || '';
+  const appUrl = platformUrl('ADMIN_DASHBOARD_APP_URL');
   const { code, state, error } = req.query;
 
   if (error) {

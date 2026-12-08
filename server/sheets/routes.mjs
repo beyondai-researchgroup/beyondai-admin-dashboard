@@ -12,6 +12,7 @@ import { resolveBranding } from '../email/branding.mjs';
 import { enqueueMail, kickOutbox } from '../email/outbox.mjs';
 import { buildProtocolStepEmail } from '../email/protocolStepEmail.mjs';
 import { loadWorkbookSlots, pickWorkbook, upsertSheetLink, loadSheetsWindow, sheetLinkExpiry } from './resolve.mjs';
+import { platformUrl } from '../app-urls.mjs';
 
 // Admin side of the "sheets" app (sheets-andrejkatin, 2026-10): who has a personal link / a draft / a
 // submitted table, link minting + emailing, a read-only view of one participant's table and the Excel
@@ -25,7 +26,7 @@ const TOKEN_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const WRITE_ROLES = ['OWNER', 'COLLABORATOR'];
 const MAX_BULK = 200;
 
-const appUrl = () => (process.env.SHEETS_APP_URL || 'http://localhost:4307').replace(/\/$/, '');
+const appUrl = () => platformUrl('SHEETS_APP_URL');
 
 function scopeGuard(req, res, id) {
   try {

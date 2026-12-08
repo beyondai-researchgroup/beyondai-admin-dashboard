@@ -8,6 +8,7 @@ import { buildResearcherInviteEmail } from '../email/researcherInviteEmail.mjs';
 import { dateOnly } from '../date-only.mjs';
 import { RESEARCHER_ROLES } from '../roles.mjs';
 import { inviteOrAssign, withdrawInviteIfPending } from './team-invite.mjs';
+import { platformUrl } from '../app-urls.mjs';
 
 // Superadmin-only researcher account management (Phase B, 2026-08-18; reworked 2026-08-20 into a
 // full profile system — see admin_dashboard_followup_2026_08_20 memory). A researcher's assigned
@@ -208,7 +209,7 @@ router.post('/', async (req, res) => {
       VALUES (${r.Id}, ${inviteToken}, ${expiresAt})
     `;
 
-    const appUrl = process.env.ADMIN_DASHBOARD_APP_URL || '';
+    const appUrl = platformUrl('ADMIN_DASHBOARD_APP_URL');
     const acceptUrl = `${appUrl}/accept-invite/${inviteToken}`;
     const emailLang = lang === 'en' ? 'en' : 'sr';
     const { subject, html } = buildResearcherInviteEmail(emailLang, { acceptUrl });

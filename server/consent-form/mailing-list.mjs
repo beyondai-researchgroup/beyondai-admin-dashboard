@@ -18,11 +18,12 @@ import { sendMail } from '../email/mailer.mjs';
 import { resolveBranding } from '../email/branding.mjs';
 import { buildConsentLinkEmail } from '../email/consentLinkEmail.mjs';
 import { isValidSlug } from '../researches/slug.mjs';
+import { platformUrl } from '../app-urls.mjs';
 
 const router = Router();
 router.use(requireAuth);
 
-const CONSENT_APP_URL = process.env.CONSENT_APP_URL || 'http://localhost:4303';
+const CONSENT_APP_URL = platformUrl('CONSENT_APP_URL');
 const TOKEN_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days (2026-10-02 follow-up, was 24h)
 const MAX_ROWS = 500;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
