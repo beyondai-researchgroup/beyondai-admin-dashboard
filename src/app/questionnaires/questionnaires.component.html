@@ -103,7 +103,6 @@
                 </div>
               </div>
             } @else {
-            @if (!isInterview()) {
             <div class="item-top">
               <div class="field-group item-type">
                 <label class="field-label">{{ 'QUESTIONNAIRES.TYPE_LABEL' | translate }}</label>
@@ -114,13 +113,14 @@
                   (valueChange)="onTypeChange(i, $event)"
                 ></app-select>
               </div>
-              <label class="toggle-switch item-required">
-                <input type="checkbox" [ngModel]="item.required" (ngModelChange)="patch(i, { required: $event })" />
-                <span class="toggle-track"></span>
-                <span class="toggle-label">{{ 'QUESTIONNAIRES.REQUIRED' | translate }}</span>
-              </label>
+              @if (!isInterview()) {
+                <label class="toggle-switch item-required">
+                  <input type="checkbox" [ngModel]="item.required" (ngModelChange)="patch(i, { required: $event })" />
+                  <span class="toggle-track"></span>
+                  <span class="toggle-label">{{ 'QUESTIONNAIRES.REQUIRED' | translate }}</span>
+                </label>
+              }
             </div>
-            }
 
             <div class="field-row">
               <div class="field-group">

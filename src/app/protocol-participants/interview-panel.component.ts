@@ -1,7 +1,7 @@
 import { AfterViewInit, Component, DestroyRef, Directive, ElementRef, HostListener, effect, inject, input, output, signal, untracked } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { TranslateModule, TranslateService } from '@ngx-translate/core';
-import { AdminApiService, InterviewDoc } from '../services/admin-api.service';
+import { AdminApiService, InterviewDoc, InterviewItem, InterviewValue } from '../services/admin-api.service';
 import { LoadingSpinnerComponent } from '../shared/loading-spinner/loading-spinner.component';
 
 /** A textarea that grows with what is typed in it, so a long answer never needs an inner scrollbar. */
@@ -48,7 +48,7 @@ export class InterviewPanelComponent {
   readonly doc = signal<InterviewDoc | null>(null);
   readonly loading = signal(true);
   readonly loadError = signal(false);
-  readonly answers = signal<Record<string, string>>({});
+  readonly answers = signal<Record<string, InterviewValue>>({});
   readonly saving = signal(false);
   readonly savedAt = signal<Date | null>(null);
   readonly errorKey = signal<string | null>(null);
@@ -81,7 +81,7 @@ export class InterviewPanelComponent {
     return `interview-draft:${this.researchId()}:${this.participantId()}:${this.stepId()}`;
   }
 
-  private readLocal(): { answers: Record<string, string>; at: number } | null {
+  private readLocal(): { answers: Record<string, InterviewValue>; at: number } | null {
     try {
       const raw = localStorage.getItem(this.storageKey());
       return raw ? JSON.parse(raw) : null;
@@ -138,15 +138,59 @@ export class InterviewPanelComponent {
   }
 
   answerOf(itemKey: string): string {
-    return this.answers()[itemKey] ?? '';
+    const v = this.answers()[itemKey];
+    return typeof v === 'string' ? v : '';
+  }
+
+  scalePointsOf(item: InterviewItem): number[] {
+    return Array.from({ length: item.scalePoints ?? 0 }, (_, i) => i + 1);
+  }
+
+  scaleLabel(item: InterviewItem, end: 'min' | 'max'): string {
+    const en = (this.translate.currentLang || 'sr') === 'en';
+    const l = item.scaleLabels;
+    if (!l) return '';
+    return (end === 'min' ? (en ? l.minEn : l.minSr) : (en ? l.maxEn : l.maxSr)) ?? '';
+  }
+
+  optionLabel(o: { labelSr: string; labelEn: string }): string {
+    return (this.translate.currentLang || 'sr') === 'en' ? o.labelEn : o.labelSr;
+  }
+
+  chosen(itemKey: string): string | number | null {
+    const v = this.answers()[itemKey];
+    return v === undefined ? null : typeof v === 'object' ? v.value : v;
+  }
+
+  otherText(itemKey: string): string {
+    const v = this.answers()[itemKey];
+    return typeof v === 'object' ? v.otherText ?? '' : '';
+  }
+
+  /** A scale number or an option; clicking the chosen one again takes the answer back. */
+  pick(itemKey: string, value: string | number): void {
+    this.setAnswer(itemKey, this.chosen(itemKey) === value ? null : value);
+  }
+
+  typeOther(itemKey: string, optionKey: string, text: string): void {
+    this.setAnswer(itemKey, { value: optionKey, otherText: text });
   }
 
   onType(itemKey: string, value: string): void {
-    this.answers.update((a) => ({ ...a, [itemKey]: value }));
+    this.setAnswer(itemKey, value);
+  }
+
+  private setAnswer(itemKey: string, value: InterviewValue | null): void {
+    this.answers.update((a) => {
+      const next = { ...a };
+      if (value === null) delete next[itemKey];
+      else next[itemKey] = value;
+      return next;
+    });
     this.dirty = true;
     this.errorKey.set(null);
     this.writeLocal();
-    // A finished interview is saved only on purpose; a draft is sent a few seconds after the last keystroke.
+    // A finished interview is saved only on purpose; a draft is sent a few seconds after the last change.
     if (this.finished) return;
     if (this.timer) clearTimeout(this.timer);
     this.timer = setTimeout(() => void this.save(false), 4000);

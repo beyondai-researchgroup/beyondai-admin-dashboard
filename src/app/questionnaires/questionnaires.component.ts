@@ -20,6 +20,7 @@ interface ItemVm extends QuestionnaireItem {
 }
 
 const ITEM_TYPES: QuestionnaireItemType[] = ['LIKERT', 'SINGLE_CHOICE', 'MULTI_CHOICE', 'TEXT', 'NUMBER'];
+const INTERVIEW_TYPES: string[] = ['TEXT', 'LIKERT', 'SINGLE_CHOICE'];
 
 /**
  * Researcher-authored questionnaires (2026-10): a researcher builds their own instrument — Likert
@@ -68,7 +69,8 @@ export class QuestionnairesComponent {
 
   readonly typeOptions = computed<SelectOption[]>(() => {
     this.lang();
-    return ITEM_TYPES.map((t) => ({ value: t, label: this.translate.instant('QUESTIONNAIRES.TYPE_' + t) }));
+    const types = this.isInterview() ? ITEM_TYPES.filter((t) => INTERVIEW_TYPES.includes(t)) : ITEM_TYPES;
+    return types.map((t) => ({ value: t, label: this.translate.instant('QUESTIONNAIRES.TYPE_' + t) }));
   });
 
   private nextKey = 1;
@@ -178,7 +180,10 @@ export class QuestionnairesComponent {
     if (this.kindLocked() || this.kind() === kind) return;
     this.kind.set(kind);
     if (kind === 'INTERVIEW') {
-      this.items.set(this.items().map((i) => (i.itemType === 'HEADING' ? i : { ...this.blankItem('TEXT'), localKey: i.localKey, itemKey: i.itemKey, promptSr: i.promptSr, promptEn: i.promptEn, required: false })));
+      // Questions an interview cannot hold become text ones; nothing is required (the researcher types in whatever was said).
+      this.items.set(this.items().map((i) => (i.itemType === 'HEADING' ? i : INTERVIEW_TYPES.includes(i.itemType)
+        ? { ...i, required: false }
+        : { ...this.blankItem('TEXT'), localKey: i.localKey, itemKey: i.itemKey, promptSr: i.promptSr, promptEn: i.promptEn, required: false })));
     }
     this.saved.set(false);
   }
@@ -325,7 +330,7 @@ export class QuestionnairesComponent {
 
   private validate(): string | null {
     if (!this.titleSr().trim() || !this.titleEn().trim()) return 'QUESTIONNAIRES.ERR_TITLE';
-    if (!this.items().length || (this.isInterview() && !this.items().some((i) => i.itemType === 'TEXT'))) return 'QUESTIONNAIRES.ERR_NO_ITEMS';
+    if (!this.items().length || (this.isInterview() && !this.items().some((i) => i.itemType !== 'HEADING'))) return 'QUESTIONNAIRES.ERR_NO_ITEMS';
     for (const it of this.items()) {
       if (!it.promptSr.trim() || !it.promptEn.trim()) return 'QUESTIONNAIRES.ERR_PROMPT';
       if (it.itemType === 'LIKERT' && !(Number.isInteger(it.scalePoints) && it.scalePoints! >= 2 && it.scalePoints! <= 10)) return 'QUESTIONNAIRES.ERR_SCALE';

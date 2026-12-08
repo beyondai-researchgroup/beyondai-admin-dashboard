@@ -13,6 +13,10 @@
     </div>
     <p class="iv-hint">{{ 'PROTOCOL_PROGRESS.INTERVIEW_HIDDEN_HINT' | translate }}</p>
 
+    @if (doc()!.status === 'COMPLETED' && !finished) {
+      <p class="iv-note" data-testid="interview-ticked">{{ 'PROTOCOL_PROGRESS.INTERVIEW_TICKED_NOTE' | translate }}</p>
+    }
+
     @if (restored()) {
       <p class="iv-note" data-testid="interview-restored">{{ 'PROTOCOL_PROGRESS.INTERVIEW_RESTORED' | translate }}</p>
     }
@@ -20,6 +24,32 @@
     @for (it of doc()!.items; track it.itemKey) {
       @if (it.itemType === 'HEADING') {
         <h4 class="iv-heading">{{ prompt(it) }}</h4>
+      } @else if (it.itemType === 'LIKERT') {
+        <div class="iv-q">
+          <span class="iv-prompt">{{ prompt(it) }}</span>
+          <div class="iv-choices" role="group" [attr.aria-label]="prompt(it)">
+            @for (n of scalePointsOf(it); track n) {
+              <button type="button" class="iv-choice iv-choice--num" data-testid="iv-point" [class.iv-choice--on]="chosen(it.itemKey) === n" [attr.aria-pressed]="chosen(it.itemKey) === n" (click)="pick(it.itemKey, n)">{{ n }}</button>
+            }
+          </div>
+          @if (scaleLabel(it, 'min') || scaleLabel(it, 'max')) {
+            <span class="iv-ends">1 = {{ scaleLabel(it, 'min') }} · {{ it.scalePoints }} = {{ scaleLabel(it, 'max') }}</span>
+          }
+        </div>
+      } @else if (it.itemType === 'SINGLE_CHOICE') {
+        <div class="iv-q">
+          <span class="iv-prompt">{{ prompt(it) }}</span>
+          <div class="iv-choices" role="group" [attr.aria-label]="prompt(it)">
+            @for (o of it.options; track o.key) {
+              <button type="button" class="iv-choice" data-testid="iv-option" [class.iv-choice--on]="chosen(it.itemKey) === o.key" [attr.aria-pressed]="chosen(it.itemKey) === o.key" (click)="pick(it.itemKey, o.key)">{{ optionLabel(o) }}</button>
+            }
+          </div>
+          @for (o of it.options; track o.key) {
+            @if (o.isOther && chosen(it.itemKey) === o.key) {
+              <input type="text" class="text-input" maxlength="500" [attr.aria-label]="optionLabel(o)" [ngModel]="otherText(it.itemKey)" (ngModelChange)="typeOther(it.itemKey, o.key, $event)" />
+            }
+          }
+        </div>
       } @else {
         <div class="iv-q">
           <label class="iv-prompt" [attr.for]="'iv-' + it.itemKey">{{ prompt(it) }}</label>

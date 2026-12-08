@@ -908,6 +908,32 @@ for (const [action, status] of [['complete', 'COMPLETED'], ['skip', 'SKIPPED']])
 // The step is a QUESTIONNAIRE step whose questionnaire has Kind = INTERVIEW (Config.interview). The answers are stored like any
 // questionnaire response, keyed by the item's stable ItemKey; IsDraft stays TRUE until the researcher finishes the interview.
 const MAX_INTERVIEW_ANSWER = 20000;
+const MAX_INTERVIEW_OTHER = 500;
+
+/**
+ * One typed-in answer, checked against its question: { skip } for nothing entered, { stored } in the same shape a filled-in
+ * questionnaire has ({ value } or { value, otherText }), or { error }. In the request an answer is the value itself (text, scale number,
+ * option key); an "other" option comes as { value, otherText }.
+ */
+function interviewAnswer(item, raw) {
+  if (raw === null || raw === '') return { skip: true };
+  if (item.ItemType === 'LIKERT') {
+    if (typeof raw !== 'number' || !Number.isInteger(raw) || raw < 1 || raw > item.ScalePoints) return { error: 'INVALID_ANSWER' };
+    return { stored: { value: raw } };
+  }
+  if (item.ItemType === 'SINGLE_CHOICE') {
+    const key = typeof raw === 'object' ? raw?.value : raw;
+    const option = (item.Options ?? []).find((o) => o.key === key);
+    if (!option) return { error: 'INVALID_ANSWER' };
+    const other = typeof raw === 'object' && typeof raw.otherText === 'string' ? raw.otherText.trim() : '';
+    if (other.length > MAX_INTERVIEW_OTHER) return { error: 'ANSWER_TOO_LONG' };
+    return { stored: option.isOther && other ? { value: key, otherText: other } : { value: key } };
+  }
+  if (typeof raw !== 'string') return { error: 'INVALID_ANSWER' };
+  if (raw.length > MAX_INTERVIEW_ANSWER) return { error: 'ANSWER_TOO_LONG' };
+  // Whitespace-only is the same as no answer; the text itself is kept exactly as typed (line breaks matter in a transcript).
+  return raw.trim() ? { stored: { value: raw } } : { skip: true };
+}
 
 /** Loads the interview step, its questions and the participant; sends the error answer and returns null when something is off. */
 async function loadInterview(req, res, write) {
@@ -937,7 +963,7 @@ async function loadInterview(req, res, write) {
   }
   const questionnaire = (await sql`SELECT "Id","TitleSr","TitleEn" FROM "Questionnaire" WHERE "Id" = ${step.QuestionnaireId} LIMIT 1`)[0];
   const items = await sql`
-    SELECT "ItemKey","ItemType","PromptSr","PromptEn" FROM "QuestionnaireItem"
+    SELECT "ItemKey","ItemType","PromptSr","PromptEn","ScalePoints","ScaleLabels","Options" FROM "QuestionnaireItem"
     WHERE "QuestionnaireId" = ${step.QuestionnaireId} ORDER BY "SortOrder"`;
   return { sql, research, participant: p, step, questionnaire, items };
 }
@@ -951,11 +977,17 @@ router.get('/:researchId/participants/:participantId/steps/:stepId/interview', a
       SELECT "Answers","IsDraft","SubmittedAt" FROM "QuestionnaireResponse" WHERE "ParticipantGuid" = ${p.Guid} AND "StepId" = ${step.Id} LIMIT 1`)[0];
     const progress = (await sql`SELECT "Status" FROM "ParticipantProtocolStep" WHERE "ParticipantGuid" = ${p.Guid} AND "StepId" = ${step.Id} LIMIT 1`)[0];
     const answers = {};
-    for (const [key, a] of Object.entries(response?.Answers ?? {})) if (typeof a?.value === 'string') answers[key] = a.value;
+    for (const [key, a] of Object.entries(response?.Answers ?? {})) {
+      if (a?.value === undefined || a.value === null) continue;
+      answers[key] = a.otherText ? { value: a.value, otherText: a.otherText } : a.value;
+    }
     res.json({
       stepId: step.Id, stepTitleSr: step.TitleSr, stepTitleEn: step.TitleEn,
       titleSr: ctx.questionnaire.TitleSr, titleEn: ctx.questionnaire.TitleEn,
-      items: ctx.items.map((i) => ({ itemKey: i.ItemKey, itemType: i.ItemType, promptSr: i.PromptSr, promptEn: i.PromptEn })),
+      items: ctx.items.map((i) => ({
+        itemKey: i.ItemKey, itemType: i.ItemType, promptSr: i.PromptSr, promptEn: i.PromptEn,
+        scalePoints: i.ScalePoints ?? null, scaleLabels: i.ScaleLabels ?? null, options: i.Options ?? [],
+      })),
       answers,
       exists: !!response,
       isDraft: response ? response.IsDraft === true : null,
@@ -987,23 +1019,19 @@ router.put('/:researchId/participants/:participantId/steps/:stepId/interview', a
       res.status(400).json({ error: 'answers must be an object' });
       return;
     }
-    const questions = new Set(ctx.items.filter((i) => i.ItemType === 'TEXT').map((i) => i.ItemKey));
+    const questions = new Map(ctx.items.filter((i) => i.ItemType !== 'HEADING').map((i) => [i.ItemKey, i]));
     const answers = {};
-    for (const [key, text] of Object.entries(raw)) {
+    for (const [key, value] of Object.entries(raw)) {
       if (!questions.has(key)) {
         res.status(400).json({ error: 'UNKNOWN_ITEM', itemKey: key });
         return;
       }
-      if (typeof text !== 'string') {
-        res.status(400).json({ error: 'Each answer must be text' });
+      const checked = interviewAnswer(questions.get(key), value);
+      if (checked.error) {
+        res.status(400).json({ error: checked.error, itemKey: key });
         return;
       }
-      if (text.length > MAX_INTERVIEW_ANSWER) {
-        res.status(400).json({ error: 'ANSWER_TOO_LONG', itemKey: key });
-        return;
-      }
-      // Whitespace-only is the same as no answer; the text itself is kept exactly as typed (line breaks matter in a transcript).
-      if (text.trim()) answers[key] = { value: text };
+      if (checked.stored) answers[key] = checked.stored;
     }
     const complete = req.body?.complete === true;
     const language = p.Language === 'en' ? 'en' : 'sr';

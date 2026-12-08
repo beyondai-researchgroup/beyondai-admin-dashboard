@@ -150,6 +150,7 @@
                           @if (sub.key === 'INTERVIEW' && sub.stepId != null && t.started) {
                             <button type="button" class="btn-primary btn-small" data-testid="interview-open" [disabled]="busy()" (click)="toggleInterview(sub.stepId)">{{ (sub.state === 'DONE' ? 'PROTOCOL_PROGRESS.EDIT_INTERVIEW' : sub.draft ? 'PROTOCOL_PROGRESS.CONTINUE_INTERVIEW' : 'PROTOCOL_PROGRESS.FILL_INTERVIEW') | translate }}</button>
                             @if (sub.state !== 'DONE' && stepOfSub(sub); as ivStep) {
+                              <button type="button" class="btn-ghost btn-ghost--small" data-testid="interview-tick" [disabled]="busy()" (click)="tickInterview(ivStep)">{{ 'PROTOCOL_PROGRESS.TICK_INTERVIEW' | translate }}</button>
                               <button type="button" class="btn-ghost btn-ghost--small danger" data-testid="interview-skip" [disabled]="busy()" (click)="skipInterview(ivStep)">{{ 'PROTOCOL_PROGRESS.SKIP_INTERVIEW' | translate }}</button>
                             }
                           }
@@ -239,6 +240,9 @@
                 }
                 @if (canResend(s)) {
                   <button type="button" class="btn-ghost btn-ghost--small" [disabled]="busy()" (click)="send(s)">{{ 'PROTOCOL_PROGRESS.RESEND' | translate }}</button>
+                }
+                @if (canTickInterview(s)) {
+                  <button type="button" class="btn-ghost btn-ghost--small" data-testid="interview-tick" [disabled]="busy()" (click)="tickInterview(s)">{{ 'PROTOCOL_PROGRESS.TICK_INTERVIEW' | translate }}</button>
                 }
                 @if (canMarkDone(s) && !s.interview) {
                   <button type="button" class="btn-ghost btn-ghost--small" [disabled]="busy()" (click)="markDone(s)">

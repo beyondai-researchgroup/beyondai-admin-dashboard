@@ -2899,7 +2899,7 @@ export class AdminApiService {
   }
 
   /** Saves the typed answers: a draft, or (complete) the finished interview, which also completes the protocol step. */
-  async saveInterview(researchId: number, participantId: string, stepId: number, answers: Record<string, string>, complete: boolean): Promise<{ ok: boolean; error?: string }> {
+  async saveInterview(researchId: number, participantId: string, stepId: number, answers: Record<string, InterviewValue>, complete: boolean): Promise<{ ok: boolean; error?: string }> {
     try {
       await this.req(this.http.put(`/api/admin/protocol-progress/${researchId}/participants/${encodeURIComponent(participantId)}/steps/${stepId}/interview`, { answers, complete }));
       return { ok: true };
@@ -3774,15 +3774,28 @@ export interface QuestionnaireItem {
 /** SURVEY: the participant answers. INTERVIEW: the researcher types the answers in during a conversation. */
 export type QuestionnaireKind = 'SURVEY' | 'INTERVIEW';
 
+/** One typed-in answer: text, a scale number, an option key, or an "other" option with what was said. */
+export type InterviewValue = string | number | { value: string; otherText?: string };
+
+export interface InterviewItem {
+  itemKey: string;
+  itemType: 'TEXT' | 'LIKERT' | 'SINGLE_CHOICE' | 'HEADING';
+  promptSr: string;
+  promptEn: string;
+  scalePoints: number | null;
+  scaleLabels: { minSr?: string; maxSr?: string; minEn?: string; maxEn?: string } | null;
+  options: { key: string; labelSr: string; labelEn: string; isOther?: boolean }[];
+}
+
 export interface InterviewDoc {
   stepId: number;
   stepTitleSr: string;
   stepTitleEn: string;
   titleSr: string;
   titleEn: string;
-  items: { itemKey: string; itemType: 'TEXT' | 'HEADING'; promptSr: string; promptEn: string }[];
-  /** itemKey -> the text typed in. */
-  answers: Record<string, string>;
+  items: InterviewItem[];
+  /** itemKey -> what was entered. */
+  answers: Record<string, InterviewValue>;
   exists: boolean;
   /** null when nothing has been saved yet. */
   isDraft: boolean | null;

@@ -144,11 +144,14 @@ function validateQuestionnaireBody(body) {
  * An interview holds only the researcher's questions (text) and section headings; no answer is required, because the researcher
  * types in whatever the participant said. Returns an error string or null (and relaxes `required` in place).
  */
+// What a researcher can note down in a conversation: free text, a rating on a scale, one of several answers.
+const INTERVIEW_ITEM_TYPES = ['TEXT', 'LIKERT', 'SINGLE_CHOICE', 'HEADING'];
+
 function checkItemsForKind(kind, items) {
   if (kind !== 'INTERVIEW') return null;
-  if (!items.some((i) => i.itemType === 'TEXT')) return 'An interview needs at least one question';
+  if (!items.some((i) => i.itemType !== 'HEADING')) return 'An interview needs at least one question';
   for (const it of items) {
-    if (it.itemType !== 'TEXT' && it.itemType !== 'HEADING') return 'An interview can only hold text questions and section headings';
+    if (!INTERVIEW_ITEM_TYPES.includes(it.itemType)) return 'An interview can only hold text, scale and single-choice questions and section headings';
     it.required = false;
   }
   return null;

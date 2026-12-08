@@ -196,6 +196,16 @@ export class ProtocolParticipantDetailComponent {
     return step.activity === 'INTERVIEW_DRAFT' ? 'PROTOCOL_PROGRESS.CONTINUE_INTERVIEW' : 'PROTOCOL_PROGRESS.FILL_INTERVIEW';
   }
 
+  canTickInterview(step: ProtocolTimelineStep): boolean {
+    return step.interview === true && !!this.timeline()?.started && step.status !== 'COMPLETED' && step.status !== 'SKIPPED';
+  }
+
+  /** The conversation took place but the notes are not (all) typed in: the step counts as done and no session waits for it. */
+  tickInterview(step: ProtocolTimelineStep): Promise<void> {
+    if (!confirm(this.translate.instant('PROTOCOL_PROGRESS.CONFIRM_TICK_INTERVIEW', { title: this.titleOf(step) }))) return Promise.resolve();
+    return this.markDone(step);
+  }
+
   /** An interview that is not wanted any more (it only needs to be finished or skipped before the next lab session opens). */
   skipInterview(step: ProtocolTimelineStep): Promise<void> {
     return this.skip(step);
