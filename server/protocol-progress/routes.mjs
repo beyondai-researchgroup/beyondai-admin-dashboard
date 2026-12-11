@@ -68,7 +68,7 @@ async function protocolResearch(req, res, write) {
   }
   if (!scopeGuard(req, res, researchId)) return null;
   if (write && !writeGuard(req, res, researchId)) return null;
-  const rows = await getDb()`SELECT "Id","FlowMode" FROM "Research" WHERE "Id" = ${researchId} LIMIT 1`;
+  const rows = await getDb()`SELECT "Id","FlowMode","UsesEeg" FROM "Research" WHERE "Id" = ${researchId} LIMIT 1`;
   if (!rows.length) {
     res.status(404).json({ error: 'Research not found' });
     return null;
@@ -263,9 +263,9 @@ router.get('/:researchId/participants', async (req, res) => {
       }
       // The introduction rows (labIntro) so that session 1 shows as waiting until the introduction is finished.
       if (labStep.Config?.labIntro === true) {
-        for (const r of await sql`SELECT "ParticipantGuid","SessionId","IsFinished","FinishedAt","OpenedAt" FROM "ParticipantSession" WHERE "ResearchId" = ${research.Id} AND "SequenceOrder" = 0 AND "ReviewMode" IS NULL`) introByGuid.set(r.ParticipantGuid, r);
+        for (const r of await sql`SELECT "ParticipantGuid","SessionId","IsFinished","FinishedAt","OpenedAt","SignalCheckDoneAt" FROM "ParticipantSession" WHERE "ResearchId" = ${research.Id} AND "SequenceOrder" = 0 AND "ReviewMode" IS NULL`) introByGuid.set(r.ParticipantGuid, r);
       }
-      for (const [guid, list] of labRows) labByGuid.set(guid, computeLabStates(list, labStep, new Date(), introByGuid.get(guid) ?? null));
+      for (const [guid, list] of labRows) labByGuid.set(guid, computeLabStates(list, labStep, new Date(), introByGuid.get(guid) ?? null, research.UsesEeg === true));
     }
     // The results of the sessions (decision, NASA-TLX, EEG check ...), shown right next to each session without opening the participant.
     const sessionResults = labStep ? await loadSessionResults(sql, research.Id, { light: true }) : new Map();
@@ -315,7 +315,7 @@ router.get('/:researchId/participants', async (req, res) => {
           prConfigId: p.CodeReviewPrConfigId ?? null, prLabel: p.PrLabel ?? null,
           excluded: p.ExcludedAt != null, exclusionReason: p.ExclusionReason ?? null,
           ...(reviewStep ? { review: reviewByGuid.get(p.Guid) ?? { sessions: null, reason: 'NO_MODE' } } : {}),
-          ...(labStep ? { lab: (labByGuid.get(p.Guid) ?? []).map((s) => ({ sessionId: s.sessionId, name: s.name, order: s.order, state: s.state, unlockAt: s.unlockAt, prLabel: s.prLabel, result: resultOfSession(sessionResults, p.Guid, s) })), labIntro: computeIntroState(introByGuid.get(p.Guid) ?? null) } : {}),
+          ...(labStep ? { lab: (labByGuid.get(p.Guid) ?? []).map((s) => ({ sessionId: s.sessionId, name: s.name, order: s.order, state: s.state, unlockAt: s.unlockAt, prLabel: s.prLabel, result: resultOfSession(sessionResults, p.Guid, s) })), labIntro: computeIntroState(introByGuid.get(p.Guid) ?? null, labStep, research.UsesEeg === true) } : {}),
         };
       }),
     });
@@ -391,7 +391,7 @@ router.get('/:researchId/participants/:participantId', async (req, res) => {
     const labStep = await loadLabStep(sql, research.Id);
     const labStates = labStep ? await labSessionStates(sql, p.Guid, labStep) : [];
     const sessionResults = labStep ? await loadSessionResults(sql, research.Id, { guid: p.Guid }) : new Map();
-    const introState = labStep ? computeIntroState(await labIntroRow(sql, p.Guid, labStep)) : null;
+    const introState = labStep ? computeIntroState(await labIntroRow(sql, p.Guid, labStep), labStep, research.UsesEeg === true) : null;
     // What each lab session is made of besides the baseline: the decision, NASA-TLX and the short post-session questionnaire.
     const decisionAt = new Map((await sql`SELECT "SessionId","DecidedAt" FROM "ReviewDecision" WHERE "ParticipantGuid" = ${p.Guid}`).map((x) => [x.SessionId, x.DecidedAt]));
     const postAt = new Map((await sql`SELECT "SessionId","CompletedAt" FROM "PostSessionResponse" WHERE "ParticipantGuid" = ${p.Guid}`).map((x) => [x.SessionId, x.CompletedAt]));
@@ -427,7 +427,7 @@ router.get('/:researchId/participants/:participantId', async (req, res) => {
     let labScheduledFor = null;
     if (labStep) {
       const introRow = (await sql`
-        SELECT "SessionId","OpenedAt","IsFinished","FinishedAt" FROM "ParticipantSession" WHERE "ParticipantGuid" = ${p.Guid} AND "SequenceOrder" = 0 LIMIT 1
+        SELECT "SessionId","OpenedAt","IsFinished","FinishedAt","SignalCheckDoneAt" FROM "ParticipantSession" WHERE "ParticipantGuid" = ${p.Guid} AND "SequenceOrder" = 0 LIMIT 1
       `)[0] ?? null;
       const stepById = new Map(steps.map((s) => [s.Id, s]));
       const doneOf = (s) => ['COMPLETED', 'SKIPPED'].includes(progress.get(s.Id)?.Status ?? '');
@@ -444,9 +444,9 @@ router.get('/:researchId/participants/:participantId', async (req, res) => {
       const sessionOpen = labStates.some((s) => s.openedAt && s.state !== 'FINISHED') || (introRow?.OpenedAt && !introRow.IsFinished);
       labScheduledFor = upcoming && !sessionOpen ? upcoming.toISOString() : null;
       labSubSteps = computeLabSubSteps({
-        labStep,
+        labStep, usesEeg: research.UsesEeg === true,
         sessions: (labStates.length ? labStates : plannedSessions).map((s) => ({ ...s, decidedAt: decisionAt.get(s.sessionId) ?? null, tlxAt: tlxAt.get(TLX_LABEL[s.sessionId]) ?? null, postAt: postAt.get(s.sessionId) ?? null, baselinePhases: baselineByGuidSession.get(s.sessionId) ?? [] })),
-        intro: introRow ? { sessionId: introRow.SessionId, isFinished: introRow.IsFinished === true, openedAt: introRow.OpenedAt, decidedAt: decisionAt.get(1) ?? null, tlxAt: tlxAt.get(TLX_LABEL[1]) ?? null } : null,
+        intro: introRow ? { sessionId: introRow.SessionId, isFinished: introRow.IsFinished === true, openedAt: introRow.OpenedAt, signalCheckDoneAt: introRow.SignalCheckDoneAt ?? null, decidedAt: decisionAt.get(1) ?? null, tlxAt: tlxAt.get(TLX_LABEL[1]) ?? null } : null,
         bookingAfter1: after1 ? { stepId: after1.Id, done: doneOf(after1), at: atOf(after1), slotAt: after1Act?.activityAt ?? null } : null,
         interviews: steps.filter((s) => isInterviewStep(s) && s.Config?.afterReviewSession != null).map((s) => ({
           stepId: s.Id, after: s.Config.afterReviewSession, done: doneOf(s), at: atOf(s), draft: activityOf(maps, s, p.Guid)?.activity === 'INTERVIEW_DRAFT',

@@ -5,7 +5,7 @@ import { advanceParticipant, advanceAllDue, portalStepUrl } from './engine.mjs';
 import { drainOutbox } from '../email/outbox.mjs';
 import { assignParticipantCodes } from '../participants/code.mjs';
 import { planAssignment, applyAssignment } from '../research-design/assign.mjs';
-import { eegConnection } from '../eeg-live/state.mjs';
+import { eegConnection, ensureMonitoringOn, signalSnapshot, setLastActivity } from '../eeg-live/state.mjs';
 
 // Public-facing entry points of the protocol engine (not under /api/admin: the caller is another
 // platform app, not a logged-in researcher). Authenticated with a shared secret header instead.
@@ -48,6 +48,31 @@ router.get('/eeg-status', async (req, res) => {
     console.error('[protocol-engine] eeg-status error:', err);
     res.status(500).json({ error: 'Server error' });
   }
+});
+
+// The Code Review app's signal-check page (shown to the participant before the instrument setup) asks for the live quality per electrode.
+// Only the sanitised numbers leave: no participant id, no raw frames. On Vercel there is no hub, so `connected` is false.
+router.get('/eeg-signal', (req, res) => {
+  if (!secretMatches(req.get('x-engine-secret'), process.env.PROTOCOL_ENGINE_SECRET)) {
+    res.status(401).json({ error: 'UNAUTHORIZED' });
+    return;
+  }
+  ensureMonitoringOn();
+  res.json(signalSnapshot());
+});
+
+// The Code Review backend reports what the participant is doing on screen, so the researcher's "EEG uživo" page can show the last activity next
+// to the indices. Fire-and-forget on the lab laptop; on Vercel there is no hub, so the answer is 204 and nothing is kept.
+router.post('/live-activity', (req, res) => {
+  if (!secretMatches(req.get('x-engine-secret'), process.env.PROTOCOL_ENGINE_SECRET)) {
+    res.status(401).json({ error: 'UNAUTHORIZED' });
+    return;
+  }
+  if (process.env.VERCEL) {
+    res.status(204).end();
+    return;
+  }
+  res.status(setLastActivity(req.body) ? 204 : 400).end();
 });
 
 router.post('/advance', async (req, res) => {

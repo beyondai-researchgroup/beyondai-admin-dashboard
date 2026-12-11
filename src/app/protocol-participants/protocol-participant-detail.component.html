@@ -144,6 +144,9 @@
                           @if (sub.action === 'RELEASE') {
                             <button type="button" class="btn-primary btn-small" data-testid="lab-release" [disabled]="busy()" (click)="releaseSession(sessionOf(sub)!)">{{ 'PROTOCOL_PROGRESS.LAB_RELEASE' | translate }}</button>
                           }
+                          @if (canPlaySignal(sub)) {
+                            <button type="button" class="btn-primary btn-small" data-testid="lab-play-signal" (click)="playSignal()">{{ 'PROTOCOL_PROGRESS.LAB_PLAY_SIGNAL' | translate }}</button>
+                          }
                           @if ((sub.key === 'OPEN' || sub.key === 'INTRO_OPEN') && sub.state === 'DONE' && canTakeBackSub(sub)) {
                             <button type="button" class="btn-ghost btn-ghost--small danger" data-testid="lab-take-back" [disabled]="busy()" (click)="takeBackById(sub.sessionId!)">{{ 'PROTOCOL_PROGRESS.LAB_TAKE_BACK' | translate }}</button>
                           }
@@ -158,6 +161,9 @@
                             <button type="button" class="btn-primary btn-small" data-testid="open-on-site" [disabled]="busy()" (click)="openOnSite(stepOfSub(sub)!)">{{ 'PROTOCOL_PROGRESS.OPEN_ON_SITE' | translate }}</button>
                           }
                         </div>
+                        @if (canPlaySignal(sub)) {
+                          <span class="lab-note" data-testid="lab-play-signal-note">{{ (signalFailed() ? 'PROTOCOL_PROGRESS.LAB_PLAY_SIGNAL_FAILED' : 'PROTOCOL_PROGRESS.LAB_PLAY_SIGNAL_NOTE') | translate }}</span>
+                        }
                         @if (sub.key === 'POST' && sessionOf(sub); as ls) {
                           @if (ls.result) {
                             <app-session-result [result]="ls.result" [finished]="ls.state === 'FINISHED'"></app-session-result>

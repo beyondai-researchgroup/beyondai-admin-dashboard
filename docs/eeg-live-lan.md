@@ -55,7 +55,31 @@ Emotiv Insight 5 (Konfiguracija, EEG), i superadmin. Uloga samo za čitanje je d
   kontakta), ukupan kvalitet u procentima i baterija. Prikaz radi i pre početka snimanja, da se kontakt proveri dok se slušalice nameštaju.
 - Grafikon snage po elektrodi (jedna linija za svaku), izbor opsega (ukupno, theta, alfa, beta niža, beta viša, gama) i prozora
   (30 s, 1 min, 2 min). Prekid podataka prekida liniju.
-- Engagement, cognitive load i frontalna asimetrija (prosek poslednje 2 sekunde), po istim formulama kao u Participant Detail.
+- **Engagement i cognitive load prema sopstvenom baseline-u učesnika** (od 2026-12; zamenilo semafor sa fiksnim pragovima). Pločica prikazuje prosek poslednjih 40 s
+  upotrebljivog signala (isto pravilo kao u analizi: EEG Quality >= 90, a bez njega kontakt >= 50), nivo (ispod / oko / iznad baseline-a, jedna boja i tri stepenika)
+  i granice. Baseline je faza otvorenih očiju iz podešavanja instrumenta (bez prvih 5 s): median i standardna devijacija epoha od 2 s; „oko“ je median ± 0,5 SD.
+  Dok baseline nije izmeren, pločica to piše. Posle restarta admin servera usred sesije baseline je izgubljen. Konstante: `REFERENCE` u `server/eeg-live/state.mjs`.
+
+### Metod i literatura
+
+| Izbor | Na čemu počiva |
+|---|---|
+| Engagement = beta / (alpha + theta), više = veća angažovanost | Pope, Bogart i Bartolome (1995), *Biological Psychology* 40, 187-195, doi:10.1016/0301-0511(95)05116-3 |
+| Frontalni theta prema parijetalnom alpha (AF3 i AF4 theta prema Pz alpha) kao opterećenje, više = veće opterećenje | Holm i sar. (2009), *Estimating brain load from the EEG*, The Scientific World Journal, doi:10.1100/tsw.2009.83; Raufi i Longo (2022), *Frontiers in Neuroinformatics*, doi:10.3389/fninf.2022.861967 |
+| Referenca sa otvorenim očima (zadatak se radi otvorenih očiju) | Barry i sar. (2007), *Clinical Neurophysiology* 118, 2765-2773: stanja zatvorenih i otvorenih očiju se razlikuju, to uzeti u obzir pri izboru baseline-a |
+| Median i SD baseline-a, vrednost iz prozora od 40 s, granica u SD | Hitt i Pope, NASA Langley izveštaj, NTRS 19970003078: predlažu apsolutni indeks iz prozora od 40 s prema medianu i SD baseline-a i porede 0,2 / 0,5 / 0,8 SD |
+
+Ograničenja, da se ne navede više nego što literatura daje:
+- **0,5 SD nije validiran prag.** Izveštaj Hitt i Pope je plan studije (0,5 je njihova hipoteza), a opšte prihvaćen prag ne postoji.
+- **Baseline traje 55 s**, a u tom izveštaju 5 minuta.
+- **Elektrode su zamena za one iz literature.** Holm i sar. koriste Fz i Pz; Insight nema Fz, pa se uzima prosek AF3 i AF4. Ista mera se koristi uživo, u sačuvanim rezultatima sesija i u izvozu za analizu.
+- **Odnos prema Pz alpha ume da skoči.** Kad je Pz alpha blizu nule, pojedinačne vrednosti su vrlo velike, pa raspon baseline-a bude širok i nivo ostaje „oko baseline-a“ (u nekim snimcima donja granica je ispod nule, pa „ispod“ ne može da se pojavi).
+- **Elektrode za engagement** u izvornom radu su Cz, Pz, P3 i P4; Insight od njih ima samo Pz, pa se uzima prosek svih pet.
+- Boja i nivo ne znače „dobro“ ili „loše“ i ne ulaze ni u jedan sačuvan podatak.
+
+- **Poslednja aktivnost učesnika** ispod pločica (Kod: fajl, Dokumentacija: sekcija, AI chat: piše poruku, Opis PR-a, Odluka) sa starošću, da se promena indeksa poveže
+  sa onim što je učesnik radio. Code Review backend je šalje (`/api/protocol-engine/live-activity`, ista tajna kao ostali pozivi), samo kao vrsta aktivnosti i naziv
+  fajla ili sekcije, nikad tekst poruke. Prikazuje se samo dok traje snimanje istog učesnika i nestaje kad se snimanje završi.
 
 Podaci se ne čuvaju u bazi. Server pamti samo poslednjih ~2 minuta da bi novi gledalac odmah video istoriju.
 

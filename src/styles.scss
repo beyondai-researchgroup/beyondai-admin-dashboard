@@ -17,6 +17,9 @@
   --color-error: #fc8181;
   --eeg-good: #34c26a;
   --eeg-fair: #f5a30a;
+  --eeg-level-1: #2b5f99;
+  --eeg-level-2: #4c95e8;
+  --eeg-level-3: #a8d2ff;
   --eeg-poor: #ef4444;
   --color-error-rgb: 252, 129, 129;
   --color-error-bg: rgba(252, 129, 129, 0.07);
@@ -70,6 +73,9 @@
 }
 
 [data-theme='light'] {
+  --eeg-level-1: #93bdf0;
+  --eeg-level-2: #3d83d6;
+  --eeg-level-3: #123f75;
   --color-bg: #f2f7f4;
   --color-surface: #ffffff;
   --color-surface-alt: #eaf2ec;

@@ -6,7 +6,7 @@
 // alpha, betaL, betaH, gamma), about 8 per second. Contact quality comes from the `dev` message: per electrode 0..4
 // (0 no contact, 4 good) and an overall percentage. The `dev` layout was read from the recorder source, not from a live
 // headset, so it is interpreted defensively and the raw array is kept for checking.
-import { CHANNELS, BANDS, computeIndices } from '../eeg/insight5.mjs';
+import { CHANNELS, BANDS, computeIndices, MIN_EEG_QUALITY, MIN_SIGNAL_QUALITY } from '../eeg/insight5.mjs';
 
 export const HISTORY_MS = 130_000; // enough for the longest chart window (2 min)
 const MAX_FRAMES = 1300;
@@ -22,7 +22,50 @@ export const state = {
   lastFrameAt: null, // server clock (ms) of the last pow frame
   quality: null, // from the dev stream: { channels: {AF3: 0..4, ...}, overall: 0..100|null, battery: 0..100|null, rawDev, at }
   eq: null, // from the eq stream (what the Emotiv app shows): same shape plus rawEq; preferred while fresh
+  lastActivity: null, // what the participant did last on the Code Review screen: { participantId, kind, detail, at (server ms) }
+  phase: '', // the recorder's current marker while it records
+  reference: null, // the participant's own baseline: { participantId, from (server ms), closed, epochs: Map<n, [{e, c}]> }
+  recent: [], // index values of usable frames of the last REFERENCE.windowMs: { at, e, c }
 };
+
+/** The neutral activity kinds the Code Review backend may report (anything else is ignored). */
+export const ACTIVITY_KINDS = new Set([
+  'SESSION_START', 'SESSION_END', 'FILE', 'FILE_CLOSE', 'SECTION_OPEN', 'SECTION_CLOSE', 'CHAT_OPEN', 'CHAT_CLOSE', 'CHAT_WRITING', 'CHAT_SENT',
+  'CHAT_REPLY', 'CHAT_STOPPED', 'DESCRIPTION_OPEN', 'DESCRIPTION_CLOSE', 'DECISION_OPEN', 'DECISION_CLOSE',
+]);
+
+/** Remembers the last activity of a participant (from the Code Review backend). Returns false for an unknown kind or a malformed body. */
+export function setLastActivity(body, now = Date.now()) {
+  const participantId = typeof body?.participantId === 'string' ? body.participantId.slice(0, 50) : '';
+  const kind = typeof body?.kind === 'string' ? body.kind : '';
+  if (!participantId || !ACTIVITY_KINDS.has(kind)) return false;
+  const detail = typeof body.detail === 'string' && body.detail ? body.detail.slice(0, 120) : null;
+  state.lastActivity = { participantId, kind, detail, at: now };
+  return true;
+}
+
+// Set by the hub while it is attached (never on Vercel): lets other routes switch live monitoring on.
+export const hooks = { setMonitoring: null };
+
+/** The participant's signal check needs the quality streams, so it switches monitoring on when a researcher had paused it. */
+export function ensureMonitoringOn() {
+  if (hooks.setMonitoring && !state.monitoring) hooks.setMonitoring(true);
+}
+
+/** What the participant's signal-check page may see: quality per electrode, nothing about who is recorded or the raw frames. */
+export function signalSnapshot(now = Date.now()) {
+  const conn = eegConnection();
+  const pick = (q) => (q ? { channels: q.channels, levels: q.levels, overall: q.overall, ageMs: now - q.at } : null);
+  const eq = state.eq && now - state.eq.at < EQ_FRESH_MS ? state.eq : null;
+  return {
+    available: !!hooks.setMonitoring,
+    connected: conn.connected,
+    monitoring: state.monitoring,
+    lastFrameAgeMs: state.lastFrameAt == null ? null : now - state.lastFrameAt,
+    contact: state.quality ? pick(smoothed('contact', state.quality)) : null,
+    eegQuality: eq ? pick(smoothed('eeg', eq)) : null,
+  };
+}
 
 // How long the EEG Quality card keeps the last value when the eq stream goes quiet (it used to disappear after 6 s).
 const EQ_FRESH_MS = 10_000;
@@ -89,12 +132,16 @@ export function resetState() {
   state.recorder = { connected: false, since: null, status: null };
   state.frames = [];
   state.lastFrameAt = null;
+  state.lastActivity = null;
+  state.phase = '';
+  state.reference = null;
+  state.recent = [];
   clearQuality();
 }
 
 /**
  * pow: 25 numbers. Returns null when the frame is not usable.
- * Result: { t, p: [25 rounded], tot: [5 totals per electrode], idx: { e, c, a } } — e engagement, c cognitive load, a frontal asymmetry.
+ * Result: { t, p: [25 rounded], tot: [5 totals per electrode], idx: { e, c, a } } — e engagement, c cognitive load (frontal theta over Pz alpha), a frontal asymmetry.
  */
 export function interpretPow(t, pow) {
   if (!Array.isArray(pow) || pow.length !== CHANNELS.length * BANDS.length) return null;
@@ -164,9 +211,86 @@ function currentQuality(now) {
   return q ? { ...smoothed('contact', q), source: 'dev' } : null;
 }
 
+// ---- the two indices against the participant's OWN baseline (2026-12) ----
+// Both are read the same way: higher = more (engagement beta/(alpha+theta): Pope et al. 1995; frontal theta over parietal alpha as load: Holm et al. 2009). Neither
+// direction is "good" or "bad". Reference: the eyes-open phase of the instrument setup, as the task is done with open eyes (Barry et al. 2007),
+// median and standard deviation of its 2 s epochs. Shown value: mean of the last 40 s; band: median +- 0.5 SD (Hitt and Pope, NASA 1997, who
+// propose an absolute index over a 40 s window against a baseline median and SD, with 0.2 / 0.5 / 0.8 SD to be compared). Display only.
+export const REFERENCE = {
+  setupStart: 'BASELINE_EYES_CLOSED_START', phase: 'BASELINE_EYES_OPEN_START',
+  trimMs: 5000, collectMs: 58_000, // the first seconds are left out as in the analysis; the status that names the phase can be 2 s late
+  epochMs: 2000, minEpochs: 10, windowMs: 40_000, k: 0.5,
+};
+
+/** Follows the recorder's status: a new instrument setup drops the old baseline, its eyes-open phase measures the new one. */
+export function trackBaseline(status, now = Date.now()) {
+  if (status.recording && state.reference && state.reference.participantId !== status.participantId) {
+    state.reference = null;
+    state.recent = [];
+  }
+  const phase = status.recording ? status.phase : '';
+  if (phase === state.phase) return;
+  state.phase = phase;
+  if (phase === REFERENCE.setupStart) {
+    state.reference = null;
+    state.recent = [];
+  }
+  if (phase === REFERENCE.phase) state.reference = { participantId: status.participantId, from: now, closed: false, epochs: new Map() };
+  else if (state.reference) state.reference.closed = true;
+}
+
+/** The same rule as the analysis after the session: EEG Quality when the device reports it, else contact quality. */
+function usableNow(now) {
+  const eq = state.eq && now - state.eq.at < EQ_FRESH_MS ? state.eq : null;
+  if (eq && eq.overall != null) return eq.overall >= MIN_EEG_QUALITY;
+  return state.quality?.overall != null && state.quality.overall >= MIN_SIGNAL_QUALITY;
+}
+
+function trackIndices(frame, now) {
+  const { e, c } = frame.idx ?? {};
+  while (state.recent.length && now - state.recent[0].at >= REFERENCE.windowMs) state.recent.shift();
+  if (e == null || c == null || !usableNow(now)) return;
+  state.recent.push({ at: now, e, c });
+  const ref = state.reference;
+  if (!ref || ref.closed) return;
+  const since = now - ref.from;
+  if (since < REFERENCE.trimMs || since >= REFERENCE.collectMs) return;
+  const n = Math.floor((since - REFERENCE.trimMs) / REFERENCE.epochMs);
+  if (!ref.epochs.has(n)) ref.epochs.set(n, []);
+  ref.epochs.get(n).push({ e, c });
+}
+
+/**
+ * What the two tiles show: `reference` is 'none' (no baseline of this recording), 'measuring', 'weak' (too little usable signal in it) or
+ * 'ready'; each index has its value and, once ready, the level 'below' / 'around' / 'above' with the baseline median and the band.
+ */
+export function indexSnapshot(now = Date.now()) {
+  const s = state.recorder.status;
+  const ref = s?.recording && state.reference?.participantId === s.participantId ? state.reference : null;
+  const epochs = ref ? [...ref.epochs.values()] : [];
+  const measuring = !!ref && !ref.closed && now - ref.from < REFERENCE.collectMs;
+  const ready = !!ref && !measuring && epochs.length >= REFERENCE.minEpochs;
+  const recent = state.recent.filter((r) => now - r.at < REFERENCE.windowMs);
+  const one = (key) => {
+    const value = mean(recent.map((r) => r[key]));
+    if (!ready) return { value: round(value), level: null, median: null, low: null, high: null };
+    const values = epochs.map((ep) => mean(ep.map((x) => x[key]))).sort((a, b) => a - b);
+    const mid = values.length >> 1;
+    const median = values.length % 2 ? values[mid] : (values[mid - 1] + values[mid]) / 2;
+    const avg = mean(values);
+    const sd = Math.sqrt(values.reduce((sum, v) => sum + (v - avg) ** 2, 0) / (values.length - 1));
+    const low = median - REFERENCE.k * sd;
+    const high = median + REFERENCE.k * sd;
+    const level = value == null ? null : value < low ? 'below' : value > high ? 'above' : 'around';
+    return { value: round(value), level, median: round(median), low: round(low), high: round(high) };
+  };
+  return { reference: !ref ? 'none' : measuring ? 'measuring' : ready ? 'ready' : 'weak', engagement: one('e'), cognitiveLoad: one('c') };
+}
+
 export function addFrame(frame, now = Date.now()) {
   state.frames.push(frame);
   state.lastFrameAt = now;
+  trackIndices(frame, now);
   const cutoff = frame.t - HISTORY_MS;
   while (state.frames.length > MAX_FRAMES || (state.frames.length && state.frames[0].t < cutoff)) state.frames.shift();
 }
@@ -185,7 +309,12 @@ export function snapshot(now = Date.now()) {
     phase: s?.phase || null,
     headset: s?.headset || null,
     simulated: !!s?.simulated,
+    // Only while a recording runs for the same participant: an old activity of someone else must not be read as current.
+    lastActivity: s?.recording && state.lastActivity && state.lastActivity.participantId === s.participantId
+      ? { kind: state.lastActivity.kind, detail: state.lastActivity.detail, ageMs: now - state.lastActivity.at }
+      : null,
     quality: currentQuality(now),
+    indices: indexSnapshot(now),
     // The two quality streams of the Emotiv app, shown separately: Contact Quality (dev stream, how well each electrode touches the head)
     // and EEG Quality (eq stream, how good the recorded signal is). Each is null until its stream has delivered something.
     contact: state.quality ? { ...smoothed('contact', state.quality), source: 'dev' } : null,

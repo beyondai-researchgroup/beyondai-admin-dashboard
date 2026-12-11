@@ -18,7 +18,18 @@ const TLX = join(DOCS, 'Nasa-TLX-FullImplementation-AndrejKatin');
 const FORMS = join(DOCS, 'forms-andrejkatin');
 const RECORDER = 'C:\\Users\\Andrej\\source\\repos\\EmotivEEG_DataCollecting\\EmotivEEG_DataCollecting\\bin\\Debug\\net8.0\\EmotivEEG_DataCollecting.exe';
 const PG = 'beyondai-protocol-pg';
-const PORTS = [4312, 4302, 4316, 4306, 4000, 4201, 5000, 4202];
+// Every other app of the platform, against the same lab database: [name, folder, web port, API port, setting that holds its address].
+const OTHERS = [
+  ['Upitnik 1 (REI-40)', 'rei40-andrejkatin', 4300, 4310, 'REI40_APP_URL'],
+  ['Upitnik 2 (Big Five)', 'bigfive-andrejkatin', 4301, 4311, 'BIGFIVE_APP_URL'],
+  ['Consent', 'consent-andrejkatin', 4303, 4313, 'CONSENT_APP_URL'],
+  ['Task', 'task-app-andrejkatin', 4304, 4314, 'TASK_APP_URL'],
+  ['Demographics', 'demographics-andrejkatin', 4305, 4315, 'DEMOGRAPHIC_APP_URL'],
+  ['Sheets', 'sheets-andrejkatin', 4307, 4317, 'SHEETS_APP_URL'],
+  ['Programming task', 'code-andrejkatin', 4308, 4318, 'CODE_APP_URL'],
+  ['Booking', 'booking-andrejkatin', 4309, 4319, 'BOOKING_APP_URL'],
+];
+const PORTS = [4312, 4302, 4316, 4306, 4000, 4201, 5000, 4202, ...OTHERS.flatMap((o) => [o[2], o[3]])];
 
 const argv = process.argv.slice(2);
 const command = argv[0] ?? 'start';
@@ -116,14 +127,28 @@ const ng = (name, cwd, extra = []) => run(name, cwd, process.execPath,
 
 const dbEnv = { DB_MODE: 'local', LOCAL_DATABASE_URL: localUrl };
 const url = (port) => `http://${host}:${port}`;
+const appUrls = { FORMS_APP_URL: url(4306), CODE_REVIEW_APP_URL: url(4202), NASA_TLX_APP_URL: url(4201), ...Object.fromEntries(OTHERS.map((o) => [o[4], url(o[2])])) };
 
 run('admin-api', ADMIN, process.execPath, ['server/index.mjs'], {
   ...adminLocal, ...dbEnv, PORT: '4312', LAB_SYNC_REMOTE_URL: remote,
-  LAB_CODE_REVIEW_URL: url(4202), CODE_REVIEW_APP_URL: url(4202), FORMS_APP_URL: url(4306), NASA_TLX_APP_URL: url(4201),
+  ...appUrls, LAB_CODE_REVIEW_URL: url(4202),
 });
 ng('admin-web', ADMIN);
 run('forms-api', FORMS, process.execPath, ['server.mjs'], { ...envFile(join(FORMS, '.env.local')), ...dbEnv, PORT: '4316', PROTOCOL_ENGINE_SECRET: engineSecret });
 ng('forms-web', FORMS);
+
+for (const [, folder, webPort, apiPort] of OTHERS) {
+  const dir = join(DOCS, folder);
+  if (!existsSync(join(dir, 'server.mjs'))) continue;
+  const short = folder.replace('-andrejkatin', '');
+  // No mail settings: nothing may be e-mailed from the lab.
+  run(short + '-api', dir, process.execPath, ['server.mjs'], {
+    ...envFile(join(dir, '.env.local')), ...dbEnv, ...appUrls, PORT: String(apiPort),
+    PROTOCOL_ENGINE_URL: 'http://localhost:4312', PROTOCOL_ENGINE_SECRET: engineSecret,
+    GMAIL_USER: '', GMAIL_APP_PASSWORD: '', MAIL_RELAY_URL: '', MAIL_RELAY_SECRET: '',
+  });
+  ng(short + '-web', dir, ['--port', String(webPort)]);
+}
 
 // NASA-TLX serves its built server: build again when any source is newer than the build.
 const newest = (path) => !existsSync(path) ? 0 : statSync(path).isDirectory()
@@ -140,7 +165,8 @@ ng('tlx-web', TLX, ['--port', '4201']);
 
 run('review-api', join(REVIEW, 'backend', 'CodeReviewAI.Api'), 'dotnet', ['run', '--launch-profile', 'http'], {
   Study__DatabaseUrl: localUrl, AdminDashboard__BaseUrl: 'http://localhost:4312', AdminDashboard__EngineSecret: engineSecret,
-  Baseline__PhaseSeconds: '60', Eeg__Enabled: flag('no-recorder') ? 'false' : 'true',
+  // Phase lengths come from the backend defaults (60 s, the pause 30 s): no override here.
+  Eeg__Enabled: flag('no-recorder') ? 'false' : 'true',
 });
 ng('review-web', join(REVIEW, 'frontend'));
 
@@ -161,10 +187,11 @@ const targets = {
   'Code Review': ['http://localhost:4202', ''], 'Code Review API': ['http://localhost:5000/health', ''],
   'NASA-TLX': ['http://localhost:4201', ''], 'NASA-TLX API': ['http://localhost:4000', ''],
   'Forms': ['http://localhost:4306', ''], 'Forms API': ['http://localhost:4316/api/link/x', ''],
+  ...Object.fromEntries(OTHERS.flatMap(([name, , webPort, apiPort]) => [[name, [`http://localhost:${webPort}`, '']], [name + ' API', [`http://localhost:${apiPort}/api/link/x`, '']]])),
 };
 const up = new Set();
 console.log('Waiting for the apps (about a minute)...');
-for (let i = 0; i < 90 && up.size < Object.keys(targets).length; i++) {
+for (let i = 0; i < 150 && up.size < Object.keys(targets).length; i++) {
   await new Promise((r) => setTimeout(r, 2000));
   for (const [name, [address]] of Object.entries(targets)) {
     if (up.has(name)) continue;

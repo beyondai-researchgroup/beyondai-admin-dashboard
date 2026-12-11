@@ -12,7 +12,7 @@ import { WebSocketServer } from 'ws';
 import { verifyToken } from '../auth/jwt.mjs';
 import { getDb } from '../db.mjs';
 import { RECOGNIZED_DEVICE } from '../eeg/insight5.mjs';
-import { state, resetState, interpretPow, interpretDev, interpretEq, addFrame, snapshot, recordQuality, clearQuality } from './state.mjs';
+import { state, hooks, resetState, interpretPow, interpretDev, interpretEq, addFrame, snapshot, recordQuality, clearQuality, trackBaseline } from './state.mjs';
 
 export const INGEST_PATH = '/api/admin/eeg-live/ingest';
 export const VIEW_PATH = '/api/admin/eeg-live/ws';
@@ -67,6 +67,8 @@ export function attachEegLive(server, { authorize = defaultAuthorize, secret = p
     broadcastState();
     console.log(`[eeg-live] monitoring ${on ? 'started' : 'stopped'} (${viewers.size} viewer(s) connected)`);
   }
+
+  hooks.setMonitoring = setMonitoring;
 
   // a heartbeat of the state every second: the viewer's "last data 0.2 s ago" and the recorder status stay current
   const tick = setInterval(broadcastState, 1000);
@@ -123,13 +125,17 @@ export function attachEegLive(server, { authorize = defaultAuthorize, secret = p
         recordQuality('eeg', q);
         broadcastState();
       } else if (msg?.type === 'status') {
+        // a recording that ends takes the participant's last activity with it (the next recording starts without an old one)
+        if (state.recorder.status?.recording && !msg.recording) state.lastActivity = null;
         state.recorder.status = { recording: !!msg.recording, participantId: String(msg.participantId ?? ''), phase: String(msg.phase ?? ''), headset: String(msg.headset ?? ''), simulated: !!msg.simulated };
+        trackBaseline(state.recorder.status);
       }
     });
     ws.on('close', () => {
       if (recorderSocket === ws) {
         recorderSocket = null;
         state.recorder = { connected: false, since: null, status: null };
+        state.lastActivity = null;
         console.log('[eeg-live] recorder disconnected');
         broadcastState();
       }
@@ -179,6 +185,7 @@ export function attachEegLive(server, { authorize = defaultAuthorize, secret = p
 
   return {
     close() {
+      if (hooks.setMonitoring === setMonitoring) hooks.setMonitoring = null;
       clearInterval(tick);
       for (const ws of [...viewers, recorderSocket]) try { ws?.terminate(); } catch { /* closing */ }
       ingest.close();

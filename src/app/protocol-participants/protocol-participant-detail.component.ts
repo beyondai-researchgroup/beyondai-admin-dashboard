@@ -8,6 +8,7 @@ import { ScopeService } from '../services/scope.service';
 import { LoadingSpinnerComponent } from '../shared/loading-spinner/loading-spinner.component';
 import { InterviewPanelComponent } from './interview-panel.component';
 import { SessionResultComponent } from './session-result.component';
+import { playBaselineSignal } from './baseline-signal';
 
 /** A step of the timeline; the laboratory step is ONE item ('sessions') that opens into its detailed course. */
 export type DisplayItem = { kind: 'step'; step: ProtocolTimelineStep } | { kind: 'sessions'; step: ProtocolTimelineStep };
@@ -262,9 +263,21 @@ export class ProtocolParticipantDetailComponent {
     await this.load(researchId);
   }
 
+  /** Only in between: the first session is open and its instrument setup has not started yet, so the participant can hear the signal first. */
+  canPlaySignal(sub: LabSubStep): boolean {
+    if (sub.key !== 'OPEN' || sub.order !== 1 || sub.state !== 'DONE') return false;
+    const s = this.sessionOf(sub);
+    return !!s && (s.state === 'SIGNAL_CHECK' || s.state === 'BASELINE') && !s.baselineStartedAt;
+  }
+
+  readonly signalFailed = signal(false);
+  async playSignal(): Promise<void> {
+    this.signalFailed.set(!(await playBaselineSignal()));
+  }
+
   /** The introduction can be taken back until it is finished; a session until its baseline recording started. */
   canTakeBackSub(sub: LabSubStep): boolean {
-    if (sub.key === 'INTRO_OPEN') return this.timeline()?.lab?.intro?.state === 'IN_PROGRESS';
+    if (sub.key === 'INTRO_OPEN') return ['IN_PROGRESS', 'SIGNAL_CHECK'].includes(this.timeline()?.lab?.intro?.state ?? '');
     const s = this.sessionOf(sub);
     return !!s && this.canTakeBack(s);
   }
@@ -294,7 +307,7 @@ export class ProtocolParticipantDetailComponent {
     const r = await this.api.releaseLabSession(researchId, this.participantId, session.sessionId);
     this.busy.set(false);
     if (!r.ok) {
-      const known = ['BASELINE_NOT_DONE', 'NOT_OPENED', 'ALREADY_FINISHED'];
+      const known = ['SIGNAL_CHECK_NOT_DONE', 'BASELINE_NOT_DONE', 'NOT_OPENED', 'ALREADY_FINISHED'];
       this.labMessage.set({ key: known.includes(r.error) ? 'PROTOCOL_PROGRESS.LAB_ERR_' + r.error : 'PROTOCOL_PROGRESS.LAB_ERR_GENERIC', tone: 'error' });
     }
     await this.load(researchId);
@@ -329,7 +342,7 @@ export class ProtocolParticipantDetailComponent {
 
   /** An opened session can be taken back until its baseline recording started. */
   canTakeBack(s: LabSession): boolean {
-    return (s.state === 'BASELINE' || s.state === 'AWAITING_RELEASE' || s.state === 'IN_PROGRESS') && !s.baselineStartedAt;
+    return (s.state === 'SIGNAL_CHECK' || s.state === 'BASELINE' || s.state === 'AWAITING_RELEASE' || s.state === 'IN_PROGRESS') && !s.baselineStartedAt;
   }
 
   /** Tooltip of a baseline phase: when it ran and for how long (the EEG measures of the phases are on the participant page, EEG). */

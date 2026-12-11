@@ -24,6 +24,22 @@ export interface EegLiveQuality {
   rawDev: string;
 }
 
+export interface EegLiveIndex {
+  /** Mean of the last 40 s of usable signal. */
+  value: number | null;
+  /** Against the baseline: median +- 0.5 SD. Null until the baseline is ready. */
+  level: 'below' | 'around' | 'above' | null;
+  median: number | null;
+  low: number | null;
+  high: number | null;
+}
+
+export interface EegLiveIndices {
+  reference: 'none' | 'measuring' | 'weak' | 'ready';
+  engagement: EegLiveIndex;
+  cognitiveLoad: EegLiveIndex;
+}
+
 export interface EegLiveState {
   serverTime: number;
   /** Monitoring on/off, shared by everyone who watches (older servers do not send it: treated as on). */
@@ -36,9 +52,13 @@ export interface EegLiveState {
   headset: string | null;
   simulated: boolean;
   quality: EegLiveQuality | null;
+  /** Engagement and cognitive load against the participant's own baseline (older servers do not send it). */
+  indices?: EegLiveIndices | null;
   /** Contact Quality (dev stream) and EEG Quality (eq stream), each null until its stream delivers. */
   contact?: EegLiveQuality | null;
   eegQuality?: EegLiveQuality | null;
+  /** What the participant did last on the Code Review screen (only while a recording runs for them). A neutral kind plus a file or section name. */
+  lastActivity?: { kind: string; detail: string | null; ageMs: number } | null;
 }
 
 export type EegLiveConnection = 'connecting' | 'live' | 'reconnecting' | 'denied' | 'unavailable';

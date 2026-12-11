@@ -88,6 +88,7 @@
 .state--READY,
 .state--AWAITING_RELEASE,
 .state--IN_PROGRESS,
+.state--SIGNAL_CHECK,
 .state--BASELINE {
   color: var(--color-accent);
   border-color: var(--color-accent);

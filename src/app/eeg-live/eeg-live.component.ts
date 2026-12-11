@@ -5,6 +5,7 @@ import { SelectComponent, SelectOption } from '../shared/select/select.component
 import { LiveLineChartComponent, LiveSeries } from '../shared/live-line-chart/live-line-chart.component';
 import { HeadQualityComponent } from './head-quality.component';
 import { EEG_BANDS, EEG_CHANNELS, EegLiveService } from './eeg-live.service';
+import { activityColorVar } from './eeg-activity';
 
 type BandChoice = 'total' | (typeof EEG_BANDS)[number];
 
@@ -98,15 +99,33 @@ export class EegLiveComponent implements OnInit {
     });
   });
 
-  /** Mean of the last two seconds (16 frames), so the tiles do not jump with every frame. */
-  readonly indices = computed(() => {
-    this.svc.version();
-    const recent = this.svc.frames.slice(-16);
-    const mean = (pick: (f: (typeof recent)[number]) => number | null) => {
-      const v = recent.map(pick).filter((x): x is number => x != null);
-      return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null;
-    };
-    return { engagement: mean((f) => f.idx.e), cognitiveLoad: mean((f) => f.idx.c) };
+  /** The two index tiles: the value of the last 40 s and where it stands against the participant's own baseline (computed on the server). */
+  readonly tiles = computed(() => {
+    const idx = this.state()?.indices;
+    this.lang();
+    return (['engagement', 'cognitiveLoad'] as const).map((key) => {
+      const i = idx?.[key];
+      const level = i?.level ?? null;
+      const status = level ? 'LEVEL_' + level.toUpperCase() : 'REF_' + (idx?.reference === 'ready' ? 'NONE' : (idx?.reference ?? 'none').toUpperCase());
+      return {
+        key,
+        value: i?.value ?? null,
+        level,
+        word: this.translate.instant('EEG_LIVE.' + status),
+        limits: i?.median == null ? '' : this.translate.instant('EEG_LIVE.REF_LINE', { median: this.fmt(i.median), low: this.fmt(i.low), high: this.fmt(i.high) }),
+      };
+    });
+  });
+
+  /** The participant's last activity as one line ("Code: fajl X, pre 12 s"), or null when nothing is known. */
+  readonly activity = computed(() => {
+    const a = this.state()?.lastActivity;
+    this.lang();
+    if (!a) return null;
+    const label = this.translate.instant('EEG_LIVE.ACT_' + a.kind);
+    const secs = Math.max(0, Math.round(a.ageMs / 1000));
+    const age = secs < 90 ? this.translate.instant('EEG_LIVE.ACT_AGO_SECONDS', { s: secs }) : this.translate.instant('EEG_LIVE.ACT_AGO_MINUTES', { m: Math.round(secs / 60) });
+    return { color: activityColorVar(a.kind), label, detail: a.detail, age };
   });
 
   ngOnInit(): void {

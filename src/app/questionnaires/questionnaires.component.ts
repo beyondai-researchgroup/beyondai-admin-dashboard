@@ -243,7 +243,7 @@ export class QuestionnairesComponent {
   }
 
   canRemoveOption(item: ItemVm, optionIndex: number): boolean {
-    if (item.options.length <= 2) return false;
+    if (item.options.length <= (item.itemType === 'MULTI_CHOICE' ? 1 : 2)) return false;
     return !(this.locked() && item.itemKey && item.options[optionIndex].key);
   }
 

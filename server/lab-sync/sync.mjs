@@ -108,7 +108,8 @@ const PUSH_TABLES = [
   { table: 'Rei40Result', key: ['ParticipantGuid'] },
   { table: 'BigFiveResult', key: ['ParticipantGuid'] },
   // "Sent" in the lab means nothing: no e-mail leaves this server. Only finished or skipped steps travel, the online engine does the rest.
-  { table: 'ParticipantProtocolStep', key: ['ParticipantGuid', 'StepId'], only: `t."Status" IN ('COMPLETED', 'SKIPPED')` },
+  // A step finished online stays as it is: a step skipped in the lab (to get a session going) may be filled in online in the meantime.
+  { table: 'ParticipantProtocolStep', key: ['ParticipantGuid', 'StepId'], only: `t."Status" IN ('COMPLETED', 'SKIPPED')`, final: `t."Status" = 'COMPLETED'` },
 ];
 
 const keyExpr = (spec) => `jsonb_build_array(${spec.key.map((k) => `t."${k}"`).join(', ')})::text`;
@@ -265,7 +266,12 @@ export async function pushChanges(cfg) {
       if (!full) continue;
       const source = `json_populate_record(NULL::"${spec.table}", $1::json) s`;
       const match = spec.key.map((k) => `t."${k}" IS NOT DISTINCT FROM s."${k}"`).join(' AND ');
-      const exists = (await remote.query(`SELECT 1 FROM "${spec.table}" t, ${source} WHERE ${match} LIMIT 1`, [full])).rows.length > 0;
+      const target = (await remote.query(`SELECT ${spec.final ?? 'false'} AS final FROM "${spec.table}" t, ${source} WHERE ${match} LIMIT 1`, [full])).rows[0];
+      if (target?.final) {
+        done.push(c);
+        continue;
+      }
+      const exists = !!target;
       const values = JSON.parse(full);
 
       let columns;

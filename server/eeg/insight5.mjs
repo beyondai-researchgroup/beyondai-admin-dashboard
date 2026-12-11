@@ -49,19 +49,10 @@ export function computeIndices(pow) {
     }
   }
 
-  let cognitiveLoadSum = 0;
-  let cognitiveLoadCount = 0;
-  for (const ch of ['AF3', 'AF4']) {
-    const alpha = pow[`${ch}/alpha`];
-    if (alpha > 0) {
-      cognitiveLoadSum += pow[`${ch}/theta`] / alpha;
-      cognitiveLoadCount++;
-    }
-  }
-
   return {
     engagement: engagementCount ? engagementSum / engagementCount : null,
-    cognitiveLoad: cognitiveLoadCount ? cognitiveLoadSum / cognitiveLoadCount : null,
+    // the one definition of cognitive load on the platform: live tiles, saved results and the analysis export
+    cognitiveLoad: computePrimaryLoad(pow).ratio,
     frontalAsymmetry: pow['AF4/alpha'] - pow['AF3/alpha'],
   };
 }
@@ -264,6 +255,8 @@ export const MIN_SIGNAL_QUALITY = 50;
  */
 export const MIN_EEG_QUALITY = 90;
 const PHASE_FALLBACK_MS = 60_000;
+/** The pause (REST) lasts half a minute since December 2026; it is not analysed, so this only keeps its window honest when the END marker is missing. */
+const REST_FALLBACK_MS = 30_000;
 
 /** Does the recording carry Emotiv's EEG Quality (so "usable" means eq_overall >= MIN_EEG_QUALITY), or only the contact quality (>= MIN_SIGNAL_QUALITY)? */
 export function usesEegQuality(rows) {
@@ -279,7 +272,7 @@ export function isUsableRow(row, byEeg) {
 
 /**
  * The cognitive load index (CLI), the engagement index (EI) and the band powers over a set of rows, from the USABLE rows only (the rule above),
- * with how many rows there were and how many of them were usable. CLI = mean(theta / alpha) over AF3 and AF4; EI = mean over the five channels of
+ * with how many rows there were and how many of them were usable. CLI = mean AF3/AF4 theta over Pz alpha (computePrimaryLoad); EI = mean over the five channels of
  * (betaL + betaH) / (theta + alpha) - see computeIndices.
  */
 export function statsOfRows(rows, byEeg) {
@@ -319,7 +312,7 @@ function windowStats(rows) {
 
 /**
  * Splits one session's recording into its baseline phases and the task and computes the primary measure (frontal theta / Pz alpha) of each.
- * A phase is [START + TRIM_SECONDS, END) (END falls back to START + 60 s); the task runs from the first AI_START / REPORT_START /
+ * A phase is [START + TRIM_SECONDS, END) (END falls back to START + 60 s, the pause 30 s); the task runs from the first AI_START / REPORT_START /
  * HYBRID_START to DECISION (else TLX_DONE, else the end of the recording). `ratioToBaseline[phase]` = task primary measure / that phase's, so
  * the analysis can choose its reference phase.
  */
@@ -331,7 +324,7 @@ export function sortedMarkers(markers) {
 /**
  * Where one baseline phase ran: `{ startMs, endMs, complete, startedAt }`, or null when its START marker is missing. A phase restarted after a
  * reload has several START markers: the last one before the END counts. The last phase (typing) has no END marker of its own in every recording;
- * BASELINE_DONE, written right after it, closes it. Without any END the phase is taken to last 60 s.
+ * BASELINE_DONE, written right after it, closes it. Without any END the phase is taken to last 60 s (the pause 30 s).
  */
 export function findPhaseWindow(sorted, phase) {
   const starts = sorted.filter((m) => m.code === `BASELINE_${phase}_START`);
@@ -339,7 +332,7 @@ export function findPhaseWindow(sorted, phase) {
   const lastPhase = phase === BASELINE_PHASES[BASELINE_PHASES.length - 1];
   const end = sorted.find((m) => m.code === `BASELINE_${phase}_END`) ?? (lastPhase ? sorted.find((m) => m.code === 'BASELINE_DONE') : undefined);
   const start = [...starts].filter((m) => !end || m.timeMs <= end.timeMs).pop() ?? starts[starts.length - 1];
-  const endMs = end && end.timeMs > start.timeMs ? end.timeMs : start.timeMs + PHASE_FALLBACK_MS;
+  const endMs = end && end.timeMs > start.timeMs ? end.timeMs : start.timeMs + (phase === 'REST' ? REST_FALLBACK_MS : PHASE_FALLBACK_MS);
   return { startMs: start.timeMs, endMs, complete: !!end, startedAt: start.timestamp };
 }
 

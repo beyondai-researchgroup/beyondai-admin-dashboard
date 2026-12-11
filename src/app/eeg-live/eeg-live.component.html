@@ -35,7 +35,6 @@
           {{ (state()?.recording ? 'EEG_LIVE.REC_ON' : 'EEG_LIVE.REC_OFF') | translate }}
           @if (state()?.recording && state()?.participantId) { : {{ state()?.participantId }} }
         </span>
-        @if (state()?.phase) { <span class="chip">{{ 'EEG_LIVE.PHASE' | translate }}: {{ state()?.phase }}</span> }
         @if (state()?.headset) { <span class="chip">{{ state()?.headset }}</span> }
         @if (state()?.simulated) { <span class="chip chip--warn">{{ 'EEG_LIVE.SIMULATED' | translate }}</span> }
       }
@@ -98,16 +97,27 @@
         </section>
       </ng-template>
 
-      <div class="tiles">
-        <div class="stat-card">
-          <div class="stat-card__label">{{ 'EEG_LIVE.IDX_ENGAGEMENT' | translate }}</div>
-          <div class="stat-card__value">{{ fmt(indices().engagement) }}</div>
-          <div class="stat-card__sub">{{ 'EEG_LIVE.IDX_ENGAGEMENT_SUB' | translate }}</div>
-        </div>
-        <div class="stat-card">
-          <div class="stat-card__label">{{ 'EEG_LIVE.IDX_LOAD' | translate }}</div>
-          <div class="stat-card__value">{{ fmt(indices().cognitiveLoad) }}</div>
-          <div class="stat-card__sub">{{ 'EEG_LIVE.IDX_LOAD_SUB' | translate }}</div>
+      <div class="tiles" data-testid="index-tiles">
+        @for (t of tiles(); track t.key) {
+          <div class="stat-card tile" [class]="'stat-card tile tile--' + (t.level ?? 'unknown')" [attr.data-testid]="'tile-' + t.key" [attr.data-level]="t.level ?? 'unknown'">
+            <div class="stat-card__label">{{ 'EEG_LIVE.IDX_' + (t.key === 'engagement' ? 'ENGAGEMENT' : 'LOAD') | translate }}</div>
+            <div class="stat-card__value">{{ fmt(t.value) }}</div>
+            <div class="tile__word"><span class="tile__meter" aria-hidden="true"><i></i><i></i><i></i></span>{{ t.word }}</div>
+            <div class="stat-card__sub">{{ 'EEG_LIVE.IDX_' + (t.key === 'engagement' ? 'ENGAGEMENT' : 'LOAD') + '_SUB' | translate }}</div>
+            <div class="tile__limits">{{ t.limits }}</div>
+          </div>
+        }
+        <p class="tiles__method" data-testid="index-method">{{ 'EEG_LIVE.METHOD' | translate }}</p>
+        <div class="activity-line" data-testid="last-activity">
+          <span class="activity-line__label">{{ 'EEG_LIVE.ACT_LABEL' | translate }}:</span>
+          @if (activity(); as a) {
+            <span class="activity-line__dot" [style.background]="a.color"></span>
+            <strong>{{ a.label }}</strong>
+            @if (a.detail) { <span class="activity-line__detail">{{ a.detail }}</span> }
+            <span class="activity-line__age">{{ a.age }}</span>
+          } @else {
+            <span class="activity-line__none">{{ 'EEG_LIVE.ACT_NONE' | translate }}</span>
+          }
         </div>
       </div>
     </div>

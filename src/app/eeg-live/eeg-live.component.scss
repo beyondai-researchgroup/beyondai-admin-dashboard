@@ -173,3 +173,68 @@
   grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
   gap: 16px;
 }
+
+// Index tiles: one hue, stronger the higher the level against the participant's own baseline (never "good" or "bad"), always with the
+// words and a three-step meter, so the level does not depend on telling shades apart.
+.tile {
+  border-left: 6px solid var(--color-border-strong);
+  transition: border-color 0.3s;
+  &--below { border-left-color: var(--eeg-level-1); }
+  &--around { border-left-color: var(--eeg-level-2); }
+  &--above { border-left-color: var(--eeg-level-3); }
+}
+
+.tile__word {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 2px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.tile__meter {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  flex-shrink: 0;
+  i { width: 5px; border-radius: 1px; background: var(--color-border); }
+  i:nth-child(1) { height: 7px; }
+  i:nth-child(2) { height: 11px; }
+  i:nth-child(3) { height: 15px; }
+}
+.tile--below .tile__meter i:nth-child(1) { background: var(--eeg-level-1); }
+.tile--around .tile__meter i:nth-child(-n + 2) { background: var(--eeg-level-2); }
+.tile--above .tile__meter i { background: var(--eeg-level-3); }
+
+.live-grid > .tiles .tiles__method {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: 12px;
+  color: var(--color-muted);
+}
+
+.tile__limits {
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--color-muted);
+}
+
+.activity-line {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 12px 16px;
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  background: var(--color-surface);
+  font-size: 14px;
+}
+
+.activity-line__label { color: var(--color-text-secondary); }
+.activity-line__dot { width: 12px; height: 12px; border-radius: 50%; flex-shrink: 0; }
+.activity-line__detail { color: var(--color-text-secondary); overflow-wrap: anywhere; }
+.activity-line__age { margin-left: auto; color: var(--color-muted); font-variant-numeric: tabular-nums; }
+.activity-line__none { color: var(--color-muted); }

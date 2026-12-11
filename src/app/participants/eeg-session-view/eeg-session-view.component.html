@@ -50,8 +50,9 @@
 
       <div class="chart-card">
         <div class="chart-card__title">{{ 'PARTICIPANT_DETAIL.EEG_INDICES_HEADING' | translate }}</div>
+        <p class="field-hint" data-testid="eeg-index-note">{{ 'PARTICIPANT_DETAIL.EEG_INDICES_NOTE' | translate }}</p>
         <div class="wave-wrap" [style.height.px]="260 + lanes().length * 20" data-testid="eeg-indices-chart">
-          <app-eeg-timeline-chart [series]="sessionIndexSeries()" [lanes]="lanes()" [xMax]="s.durationSec" [yLabel]="'CLI'" [rightLabel]="'EI'"></app-eeg-timeline-chart>
+          <app-eeg-timeline-chart [series]="sessionIndexSeries()" [lanes]="lanes()" [xMax]="s.durationSec" [yLabel]="'CLI'" [rightLabel]="'EI'" [logY]="true"></app-eeg-timeline-chart>
         </div>
       </div>
 

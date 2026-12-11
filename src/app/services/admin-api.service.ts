@@ -3630,16 +3630,16 @@ export interface ReviewSequence {
 export interface LabIntro {
   sessionId: number;
   order: 0;
-  state: 'FINISHED' | 'IN_PROGRESS' | 'READY';
+  state: 'FINISHED' | 'IN_PROGRESS' | 'SIGNAL_CHECK' | 'READY';
   openedAt: string | null;
   finishedAt: string | null;
 }
 
-export type LabSessionState = 'FINISHED' | 'WAITING_PREVIOUS' | 'TOO_SOON' | 'READY' | 'BASELINE' | 'AWAITING_RELEASE' | 'IN_PROGRESS';
+export type LabSessionState = 'FINISHED' | 'WAITING_PREVIOUS' | 'TOO_SOON' | 'READY' | 'SIGNAL_CHECK' | 'BASELINE' | 'AWAITING_RELEASE' | 'IN_PROGRESS';
 
 /** One part of the detailed course of the laboratory step (the researcher's participant page). */
 export interface LabSubStep {
-  key: 'INTRO_OPEN' | 'INTRO' | 'INTRO_TLX' | 'OPEN' | 'SETUP' | 'RELEASE' | 'REVIEW' | 'TLX' | 'POST' | 'BOOKING' | 'INTERVIEW' | 'FINAL';
+  key: 'INTRO_OPEN' | 'INTRO' | 'INTRO_TLX' | 'OPEN' | 'SIGNAL' | 'SETUP' | 'RELEASE' | 'REVIEW' | 'TLX' | 'POST' | 'BOOKING' | 'INTERVIEW' | 'FINAL';
   state: 'DONE' | 'ACTIVE' | 'WAITING';
   at: string | null;
   /** 1 or 2 for the parts that belong to a session. */

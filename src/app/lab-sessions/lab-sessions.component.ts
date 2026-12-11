@@ -159,7 +159,7 @@ export class LabSessionsComponent {
     const r = await this.api.releaseLabSession(researchId, p.participantId, s.sessionId);
     this.busyKey.set(null);
     if (!r.ok) {
-      const known = ['BASELINE_NOT_DONE', 'NOT_OPENED', 'ALREADY_FINISHED'];
+      const known = ['SIGNAL_CHECK_NOT_DONE', 'BASELINE_NOT_DONE', 'NOT_OPENED', 'ALREADY_FINISHED'];
       this.message.set({ participantId: p.participantId, key: known.includes(r.error) ? 'PROTOCOL_PROGRESS.LAB_ERR_' + r.error : 'PROTOCOL_PROGRESS.LAB_ERR_GENERIC', missing: [] });
     }
     await this.load(researchId, true);

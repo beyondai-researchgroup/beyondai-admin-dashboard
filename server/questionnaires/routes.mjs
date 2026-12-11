@@ -96,8 +96,10 @@ function normalizeItem(raw) {
   }
 
   if (CHOICE_TYPES.includes(raw.itemType)) {
-    if (!Array.isArray(raw.options) || raw.options.length < MIN_OPTIONS || raw.options.length > MAX_OPTIONS) {
-      return { error: `A choice item needs ${MIN_OPTIONS} to ${MAX_OPTIONS} options` };
+    // A multiple-choice item may have one option: it is then a single checkbox (e.g. "notify me about the results").
+    const minOptions = raw.itemType === 'MULTI_CHOICE' ? 1 : MIN_OPTIONS;
+    if (!Array.isArray(raw.options) || raw.options.length < minOptions || raw.options.length > MAX_OPTIONS) {
+      return { error: `A choice item needs ${minOptions} to ${MAX_OPTIONS} options` };
     }
     const seen = new Set();
     for (const o of raw.options) {
