@@ -295,6 +295,24 @@ export function addFrame(frame, now = Date.now()) {
   while (state.frames.length > MAX_FRAMES || (state.frames.length && state.frames[0].t < cutoff)) state.frames.shift();
 }
 
+/** An activity older than this is no longer "the last thing the participant did" (a lab session runs for much longer without a pause in the log). */
+const ACTIVITY_MAX_AGE_MS = 15 * 60 * 1000;
+
+/**
+ * The participant's last activity as the page shows it. It does not depend on the recorder being in the "recording" state right now (it
+ * pauses between the review and the questionnaires, and a lost status message must not blank the line); it is hidden only when the recorder
+ * is recording a DIFFERENT participant (an old activity of someone else must not be read as current) or when it is old.
+ */
+function visibleActivity(status, now) {
+  const a = state.lastActivity;
+  if (!a) return null;
+  const ageMs = now - a.at;
+  if (ageMs > ACTIVITY_MAX_AGE_MS) return null;
+  const same = (x, y) => String(x ?? '').trim().toLowerCase() === String(y ?? '').trim().toLowerCase();
+  if (status?.recording && status.participantId && !same(status.participantId, a.participantId)) return null;
+  return { kind: a.kind, detail: a.detail, ageMs };
+}
+
 /** What a viewer needs to draw the status bar and the head diagram. */
 export function snapshot(now = Date.now()) {
   const s = state.recorder.status;
@@ -309,10 +327,7 @@ export function snapshot(now = Date.now()) {
     phase: s?.phase || null,
     headset: s?.headset || null,
     simulated: !!s?.simulated,
-    // Only while a recording runs for the same participant: an old activity of someone else must not be read as current.
-    lastActivity: s?.recording && state.lastActivity && state.lastActivity.participantId === s.participantId
-      ? { kind: state.lastActivity.kind, detail: state.lastActivity.detail, ageMs: now - state.lastActivity.at }
-      : null,
+    lastActivity: visibleActivity(s, now),
     quality: currentQuality(now),
     indices: indexSnapshot(now),
     // The two quality streams of the Emotiv app, shown separately: Contact Quality (dev stream, how well each electrode touches the head)

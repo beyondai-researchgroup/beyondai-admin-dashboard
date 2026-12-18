@@ -125,8 +125,7 @@ export function attachEegLive(server, { authorize = defaultAuthorize, secret = p
         recordQuality('eeg', q);
         broadcastState();
       } else if (msg?.type === 'status') {
-        // a recording that ends takes the participant's last activity with it (the next recording starts without an old one)
-        if (state.recorder.status?.recording && !msg.recording) state.lastActivity = null;
+        // the last activity stays (it ages out by itself, and is hidden when the recorder records someone else)
         state.recorder.status = { recording: !!msg.recording, participantId: String(msg.participantId ?? ''), phase: String(msg.phase ?? ''), headset: String(msg.headset ?? ''), simulated: !!msg.simulated };
         trackBaseline(state.recorder.status);
       }
@@ -135,7 +134,6 @@ export function attachEegLive(server, { authorize = defaultAuthorize, secret = p
       if (recorderSocket === ws) {
         recorderSocket = null;
         state.recorder = { connected: false, since: null, status: null };
-        state.lastActivity = null;
         console.log('[eeg-live] recorder disconnected');
         broadcastState();
       }
