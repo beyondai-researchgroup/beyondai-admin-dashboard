@@ -1,6 +1,6 @@
 import {
   BANDS, BASELINE_PHASES, TRIM_SECONDS, MIN_EEG_QUALITY, MIN_SIGNAL_QUALITY,
-  avgOf, avgBand, avgIndex, usesEegQuality, isUsableRow, statsOfRows, sortedMarkers, findPhaseWindow, findTaskWindow,
+  avgOf, avgBand, avgIndex, usesEegQuality, isUsableRow, isCliUsableRow, statsOfRows, sortedMarkers, findPhaseWindow, findTaskWindow,
 } from './insight5.mjs';
 import { ACTIVITIES, buildActivityIntervals } from './activity-segments.mjs';
 
@@ -9,7 +9,7 @@ import { ACTIVITIES, buildActivityIntervals } from './activity-segments.mjs';
 //    stretch of band power over time;
 //  - the session: band power and the two indices (CLI, EI) over time, their averages over the whole session and over the stretches in which
 //    each activity of the activity log was going on.
-// Only usable rows count (EEG Quality >= 90 when the recording has it, else contact quality >= 50): their means are what the averages are, and a
+// Only usable rows count (EEG Quality >= 85 when the recording has it, else contact quality >= 50; for the CLI, the EEG Quality of AF3, AF4 and Pz): their means are what the averages are, and a
 // stretch of the chart with no usable row stays empty instead of being drawn from bad signal.
 
 /** The baseline activities shown (REST, the pause, is recorded but not shown). */
@@ -40,10 +40,11 @@ function seriesOf(rows, fromMs, toMs, widthMs, originMs, byEeg, { withIndices })
   const cols = Object.fromEntries([...BANDS, ...(withIndices ? ['cli', 'ei'] : [])].map((c) => [c, []]));
   for (const b of bins) {
     const usable = b.rows.filter((r) => isUsableRow(r, byEeg));
+    const cliUsable = b.rows.filter((r) => isCliUsableRow(r, byEeg));
     t.push(round(b.midSec, 1));
     for (const band of BANDS) cols[band].push(usable.length ? round(avgBand(usable, band), 4) : null);
     if (withIndices) {
-      cols.cli.push(usable.length ? round(avgIndex(usable, 'cognitiveLoad'), 4) : null);
+      cols.cli.push(cliUsable.length ? round(avgIndex(cliUsable, 'cognitiveLoad'), 4) : null);
       cols.ei.push(usable.length ? round(avgIndex(usable, 'engagement'), 4) : null);
     }
   }
@@ -57,6 +58,8 @@ const publicStats = (s) => ({
   usableSamples: s.usableSamples,
   usableShare: s.usableShare === null ? null : round(s.usableShare * 100, 1),
   avgEegQuality: round(s.avgEegQuality, 1),
+  cliUsableShare: s.cliUsableShare === null ? null : round(s.cliUsableShare * 100, 1),
+  avgCliEegQuality: round(s.avgCliEegQuality, 1),
   cli: round(s.cli, 3),
   ei: round(s.ei, 3),
 });

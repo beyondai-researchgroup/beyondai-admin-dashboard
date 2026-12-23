@@ -65,12 +65,13 @@
           } @else {
             <span class="sr-sub">{{ 'SESSION_RESULT.EEG_META' | translate: { rows: e.rows, at: fmt(e.uploadedAt) } }} · {{ criterionText() }}</span>
             <table class="sr-eeg-table">
-              <thead><tr><th>{{ 'SESSION_RESULT.EEG_WINDOW' | translate }}</th><th>{{ 'SESSION_RESULT.EEG_USABLE' | translate }}</th><th>{{ 'SESSION_RESULT.EEG_AVG_Q' | translate }}</th></tr></thead>
+              <thead><tr><th>{{ 'SESSION_RESULT.EEG_WINDOW' | translate }}</th><th>{{ 'SESSION_RESULT.EEG_USABLE' | translate }}</th>@if (e.criterion === 'EEG_QUALITY') { <th>{{ 'SESSION_RESULT.EEG_CLI_USABLE' | translate }}</th> }<th>{{ 'SESSION_RESULT.EEG_AVG_Q' | translate }}</th></tr></thead>
               <tbody>
                 @for (ph of e.baselinePhases ?? []; track ph.phase) {
                   <tr [attr.data-phase]="ph.phase">
                     <td>{{ phaseLabel(ph.phase) }}@if (!ph.complete) { <small> ({{ 'SESSION_RESULT.EEG_UNFINISHED' | translate }})</small> }</td>
                     <td>{{ ph.usableShare != null ? (ph.usableShare | number: '1.0-0') + '%' : '-' }}</td>
+                    @if (e.criterion === 'EEG_QUALITY') { <td>{{ ph.cliUsableShare != null ? (ph.cliUsableShare | number: '1.0-0') + '%' : '-' }}</td> }
                     <td>{{ ph.avgEegQuality != null ? (ph.avgEegQuality | number: '1.0-0') + '%' : '-' }}</td>
                   </tr>
                 }
@@ -78,6 +79,7 @@
                   <tr class="sr-task-row" data-phase="TASK">
                     <td>{{ 'SESSION_RESULT.EEG_TASK' | translate }} <small>({{ seconds(task.durationSeconds) }}@if (!task.complete) { , {{ 'SESSION_RESULT.EEG_UNFINISHED' | translate }} })</small></td>
                     <td>{{ task.usableShare != null ? (task.usableShare | number: '1.0-0') + '%' : '-' }}</td>
+                    @if (e.criterion === 'EEG_QUALITY') { <td>{{ task.cliUsableShare != null ? (task.cliUsableShare | number: '1.0-0') + '%' : '-' }}</td> }
                     <td>{{ task.avgEegQuality != null ? (task.avgEegQuality | number: '1.0-0') + '%' : '-' }}</td>
                   </tr>
                 }

@@ -19,7 +19,7 @@ function summarizeAnalysis(analysis, meta) {
   // The pause (REST) is recorded but not shown anywhere: the baseline is the other four activities.
   const phases = analysis.phases
     .filter((p) => p.phase !== 'REST')
-    .map((p) => ({ phase: p.phase, complete: p.complete, usableShare: share(p), avgEegQuality: p.avgEegQuality != null ? Math.round(p.avgEegQuality * 10) / 10 : null }));
+    .map((p) => ({ phase: p.phase, complete: p.complete, usableShare: share(p), cliUsableShare: p.cliUsableShare != null ? Math.round(p.cliUsableShare * 1000) / 10 : null, avgEegQuality: p.avgEegQuality != null ? Math.round(p.avgEegQuality * 10) / 10 : null }));
   const baselineShares = phases.map((p) => p.usableShare).filter((v) => v != null);
   const weakest = phases.filter((p) => p.usableShare != null).sort((a, b) => a.usableShare - b.usableShare)[0] ?? null;
   return {
@@ -36,6 +36,7 @@ function summarizeAnalysis(analysis, meta) {
     baselineWeakest: weakest ? { phase: weakest.phase, usableShare: weakest.usableShare } : null,
     task: analysis.task ? {
       usableShare: share(analysis.task),
+      cliUsableShare: analysis.task.cliUsableShare != null ? Math.round(analysis.task.cliUsableShare * 1000) / 10 : null,
       avgEegQuality: analysis.task.avgEegQuality != null ? Math.round(analysis.task.avgEegQuality * 10) / 10 : null,
       avgContactQuality: analysis.task.avgSignalQuality != null ? Math.round(analysis.task.avgSignalQuality * 10) / 10 : null,
       durationSeconds: analysis.task.durationSeconds,

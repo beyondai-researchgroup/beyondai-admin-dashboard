@@ -237,6 +237,20 @@ router.post('/:researchId/mailing-list', upload.single('file'), async (req, res)
       if (!language) language = defaultLang;
 
       let participantId = (row.ParticipantId ?? '').trim();
+      // One participant per e-mail address inside a research: an address already on file reuses that participant (a new link is sent to
+      // them) instead of creating a second one. A row naming a different id for that address is refused.
+      const sameEmail = await sql`
+        SELECT "ParticipantId" FROM "Participant"
+        WHERE "ResearchId" = ${id} AND "Email" IS NOT NULL AND LOWER(BTRIM("Email")) = ${email.toLowerCase()} AND "IsTestParticipant" IS NOT TRUE
+        LIMIT 1
+      `;
+      if (sameEmail.length) {
+        if (participantId && participantId !== sameEmail[0].ParticipantId) {
+          errors.push({ row: i + 1, reasonCode: 'EMAIL_TAKEN' });
+          continue;
+        }
+        participantId = sameEmail[0].ParticipantId;
+      }
       if (!participantId) {
         autoCounter += 1;
         participantId = `mail-${autoCounter}`;

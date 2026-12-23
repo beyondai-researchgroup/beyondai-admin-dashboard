@@ -859,6 +859,9 @@ router.post('/import', async (req, res) => {
 
   const imported = [];
   const skippedExisting = [];
+  // Rows refused because their e-mail address already belongs to another participant of this research (or to an earlier row of this file).
+  const skippedDuplicateEmail = [];
+  const seenEmails = new Map();
   const introAdded = [];
   const assigned = [];
   const errors = [];
@@ -924,6 +927,23 @@ router.post('/import', async (req, res) => {
         participantResearchId.set(id, existingRows[0].ResearchId);
         participantGuid.set(id, existingRows[0].Guid);
       } else {
+        // One participant per e-mail address inside a research (also enforced by UX_Participant_ResearchEmail).
+        const emailKey = typeof p.email === 'string' && p.email.trim() ? p.email.trim().toLowerCase() : null;
+        if (emailKey) {
+          const inFile = seenEmails.get(emailKey);
+          const taken = inFile
+            ? [{ ParticipantId: inFile }]
+            : await sql`
+                SELECT "ParticipantId" FROM "Participant"
+                WHERE "ResearchId" = ${researchId} AND "Email" IS NOT NULL AND LOWER(BTRIM("Email")) = ${emailKey} AND "IsTestParticipant" IS NOT TRUE
+                LIMIT 1
+              `;
+          if (taken.length) {
+            skippedDuplicateEmail.push({ participantId: id, existingParticipantId: taken[0].ParticipantId });
+            continue;
+          }
+          seenEmails.set(emailKey, id);
+        }
         const genericTaskId = p.genericTask ? (genericTaskIdByTitle.get(p.genericTask) ?? null) : null;
         const groupName = typeof p.group === 'string' && p.group.trim() ? p.group.trim() : null;
         const groupId = groupName ? (groupIdByName.get(groupName.toLowerCase()) ?? null) : null;
@@ -1128,7 +1148,7 @@ router.post('/import', async (req, res) => {
     // a participant imported into a group joins that group's termini at once
     await syncSlotMembership(sql, researchId, { calendar: true }).catch((err) => console.error('[participants] slot membership sync failed:', err));
     res.json({
-      participants: { imported, skippedExisting },
+      participants: { imported, skippedExisting, skippedDuplicateEmail },
       codes,
       overview,
       tasks: { introAdded, assigned, errors },

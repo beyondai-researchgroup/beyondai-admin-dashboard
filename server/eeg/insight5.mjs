@@ -140,6 +140,8 @@ export function parseInsight5Csv(rawCsv) {
       timeMs: toEpochMs(fields[0]),
       signalQuality,
       eegQuality: hasEq ? numOrNull(fields[eqAt]) : null,
+      // Emotiv's EEG Quality of each electrode (0-4), null without the eq columns or for a blank cell
+      eqChannels: hasEq ? Object.fromEntries(CHANNELS.map((ch, i) => [ch, numOrNull(fields[eqAt + 1 + i])])) : null,
       indices: computeIndices(pow),
       bandAverages: computeBandAverages(pow),
       primary: computePrimaryLoad(pow),
@@ -253,7 +255,14 @@ export const MIN_SIGNAL_QUALITY = 50;
  * When a recording carries Emotiv's EEG Quality (eq_overall, 0-100), a row counts as usable only if that is at least this (the study's own
  * criterion). Rows with no eq value then do not count. Without the eq columns (older recordings) the contact-quality rule above is used.
  */
-export const MIN_EEG_QUALITY = 90;
+export const MIN_EEG_QUALITY = 85;
+/**
+ * The electrodes the cognitive load index (CLI) is computed from: frontal theta (AF3, AF4) over parietal alpha (Pz). A row counts as usable for
+ * the CLI by the EEG Quality of these three only, so a poor T7 or T8 (which pulls down eq_overall) does not throw away rows the CLI does not use.
+ * Their quality is the mean of their eq values (0-4) as a percentage (x 25), held to the same MIN_EEG_QUALITY. This is the platform's own
+ * choice (the per-electrode analogue of eq_overall), not a value taken from Emotiv's documentation.
+ */
+export const CLI_CHANNELS = ['AF3', 'AF4', 'Pz'];
 const PHASE_FALLBACK_MS = 60_000;
 /** The pause (REST) lasts half a minute since December 2026; it is not analysed, so this only keeps its window honest when the END marker is missing. */
 const REST_FALLBACK_MS = 30_000;
@@ -270,13 +279,27 @@ export function isUsableRow(row, byEeg) {
     : Number.isFinite(row.signalQuality) && row.signalQuality >= MIN_SIGNAL_QUALITY;
 }
 
+/** EEG Quality of the CLI electrodes (AF3, AF4, Pz) as 0-100, or null when any of the three has no value in this row. */
+export function cliEegQuality(row) {
+  const v = CLI_CHANNELS.map((ch) => row.eqChannels?.[ch]);
+  return v.every((x) => Number.isFinite(x)) ? (v.reduce((a, b) => a + b, 0) / v.length) * 25 : null;
+}
+
+/** Usable for the CLI: with EEG Quality, the CLI electrodes' own quality (cliEegQuality) must reach MIN_EEG_QUALITY; without it, the rule above. */
+export function isCliUsableRow(row, byEeg) {
+  if (!byEeg) return isUsableRow(row, false);
+  const q = cliEegQuality(row);
+  return q !== null && q >= MIN_EEG_QUALITY;
+}
+
 /**
  * The cognitive load index (CLI), the engagement index (EI) and the band powers over a set of rows, from the USABLE rows only (the rule above),
- * with how many rows there were and how many of them were usable. CLI = mean AF3/AF4 theta over Pz alpha (computePrimaryLoad); EI = mean over the five channels of
+ * with how many rows there were and how many of them were usable. The CLI uses its own usable rows (isCliUsableRow). CLI = mean AF3/AF4 theta over Pz alpha (computePrimaryLoad); EI = mean over the five channels of
  * (betaL + betaH) / (theta + alpha) - see computeIndices.
  */
 export function statsOfRows(rows, byEeg) {
   const usable = rows.filter((r) => isUsableRow(r, byEeg));
+  const cliUsable = rows.filter((r) => isCliUsableRow(r, byEeg));
   const bands = {};
   for (const b of BANDS) bands[b] = avgBand(usable, b);
   return {
@@ -284,7 +307,10 @@ export function statsOfRows(rows, byEeg) {
     usableSamples: usable.length,
     usableShare: rows.length ? usable.length / rows.length : null,
     avgEegQuality: byEeg ? avgOf(rows.map((r) => r.eegQuality)) : null,
-    cli: avgIndex(usable, 'cognitiveLoad'),
+    cliUsableSamples: cliUsable.length,
+    cliUsableShare: rows.length ? cliUsable.length / rows.length : null,
+    avgCliEegQuality: byEeg ? avgOf(rows.map(cliEegQuality)) : null,
+    cli: avgIndex(cliUsable, 'cognitiveLoad'),
     ei: avgIndex(usable, 'engagement'),
     bands,
   };
@@ -294,7 +320,9 @@ function windowStats(rows) {
   const contactUsable = rows.filter((r) => Number.isFinite(r.signalQuality) && r.signalQuality >= MIN_SIGNAL_QUALITY);
   const withEq = rows.some((r) => r.eegQuality !== null && r.eegQuality !== undefined);
   const usable = withEq ? rows.filter((r) => Number.isFinite(r.eegQuality) && r.eegQuality >= MIN_EEG_QUALITY) : contactUsable;
-  const ratios = usable.map((r) => r.primary?.ratio).filter((v) => v !== null && v !== undefined && Number.isFinite(v));
+  // the CLI (primary measure) is computed from the rows usable by the quality of its own electrodes
+  const cliUsable = rows.filter((r) => isCliUsableRow(r, withEq));
+  const ratios = cliUsable.map((r) => r.primary?.ratio).filter((v) => v !== null && v !== undefined && Number.isFinite(v));
   return {
     samples: rows.length,
     usableSamples: usable.length,
@@ -304,9 +332,11 @@ function windowStats(rows) {
     contactUsableShare: rows.length ? contactUsable.length / rows.length : null,
     avgSignalQuality: avgSignalQuality(rows),
     avgEegQuality: withEq ? avgOf(rows.map((r) => r.eegQuality)) : null,
+    cliUsableShare: rows.length ? cliUsable.length / rows.length : null,
+    avgCliEegQuality: withEq ? avgOf(rows.map(cliEegQuality)) : null,
     primaryLoad: avgOf(ratios),
-    frontalTheta: avgOf(usable.map((r) => r.primary?.frontalTheta)),
-    parietalAlpha: avgOf(usable.map((r) => r.primary?.parietalAlpha)),
+    frontalTheta: avgOf(cliUsable.map((r) => r.primary?.frontalTheta)),
+    parietalAlpha: avgOf(cliUsable.map((r) => r.primary?.parietalAlpha)),
   };
 }
 

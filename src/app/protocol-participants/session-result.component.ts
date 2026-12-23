@@ -93,7 +93,7 @@ export class SessionResultComponent {
     const e = this.result().eeg;
     if (!e || e.state !== 'RECEIVED') return '';
     return e.criterion === 'EEG_QUALITY'
-      ? this.translate.instant('SESSION_RESULT.CRIT_EEG', { n: e.minEegQuality ?? 90 })
+      ? this.translate.instant('SESSION_RESULT.CRIT_EEG', { n: e.minEegQuality ?? 85 })
       : this.translate.instant('SESSION_RESULT.CRIT_CONTACT', { n: e.minSignalQuality ?? 50 });
   }
 

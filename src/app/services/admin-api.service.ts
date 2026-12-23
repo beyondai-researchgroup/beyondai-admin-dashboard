@@ -600,7 +600,7 @@ export interface DemographicResultsAggregate {
   questions: DemographicAggregateQuestion[];
 }
 
-export type MailingListRowErrorCode = 'INVALID_EMAIL' | 'INVALID_LANGUAGE' | 'SEND_FAILED';
+export type MailingListRowErrorCode = 'INVALID_EMAIL' | 'INVALID_LANGUAGE' | 'EMAIL_TAKEN' | 'SEND_FAILED';
 export interface MailingListRowError {
   row: number;
   reasonCode: MailingListRowErrorCode;
@@ -696,6 +696,8 @@ export interface EegWindow {
   contactUsableShare?: number | null;
   avgSignalQuality: number | null;
   avgEegQuality?: number | null;
+  /** Share usable for the CLI: by the EEG Quality of AF3, AF4 and Pz only (the CLI electrodes). */
+  cliUsableShare?: number | null;
   primaryLoad: number | null;
   frontalTheta: number | null;
   parietalAlpha: number | null;
@@ -724,6 +726,8 @@ export interface EegStretchStats {
   usableSamples: number;
   usableShare: number | null;
   avgEegQuality: number | null;
+  /** Share usable for the CLI (EEG Quality of AF3, AF4 and Pz); the CLI is the mean over those rows. */
+  cliUsableShare?: number | null;
   /** Cognitive load index: mean of theta / alpha over AF3 and AF4. */
   cli: number | null;
   /** Engagement index: mean over the five channels of (betaL + betaH) / (theta + alpha). */
@@ -865,7 +869,7 @@ export interface ImportOverviewRow {
 }
 
 export interface ImportResult {
-  participants: { imported: string[]; skippedExisting: string[] };
+  participants: { imported: string[]; skippedExisting: string[]; skippedDuplicateEmail?: { participantId: string; existingParticipantId: string }[] };
   /** Four-digit codes given to the people this import created (`error` when they could not all be given). */
   codes?: { assigned: number; error?: string };
   overview?: ImportOverviewRow[];
@@ -3690,11 +3694,11 @@ export interface SessionEegSummary {
   minEegQuality?: number | null;
   minSignalQuality?: number | null;
   baselineComplete?: boolean;
-  baselinePhases?: { phase: string; complete: boolean; usableShare: number | null; avgEegQuality: number | null }[];
+  baselinePhases?: { phase: string; complete: boolean; usableShare: number | null; cliUsableShare?: number | null; avgEegQuality: number | null }[];
   /** The lowest usable share of the baseline activities (percent; the pause is not counted). */
   baselineMinShare?: number | null;
   baselineWeakest?: { phase: string; usableShare: number } | null;
-  task?: { usableShare: number | null; avgEegQuality: number | null; avgContactQuality: number | null; durationSeconds: number; complete: boolean } | null;
+  task?: { usableShare: number | null; cliUsableShare?: number | null; avgEegQuality: number | null; avgContactQuality: number | null; durationSeconds: number; complete: boolean } | null;
 }
 
 export interface SessionResult {

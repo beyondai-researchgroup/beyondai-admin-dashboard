@@ -65,7 +65,7 @@
               <th>{{ 'PARTICIPANT_DETAIL.EEG_COL_ACTIVITY' | translate }}</th>
               <th>{{ 'PARTICIPANT_DETAIL.EEG_COL_TIME' | translate }}</th>
               <th>{{ 'PARTICIPANT_DETAIL.EEG_COL_USABLE' | translate }}</th>
-              @if (d.hasEegQuality) { <th>{{ 'PARTICIPANT_DETAIL.EEG_COL_EEGQ' | translate }}</th> }
+              @if (d.hasEegQuality) { <th>{{ 'PARTICIPANT_DETAIL.EEG_COL_EEGQ' | translate }}</th> <th>{{ 'PARTICIPANT_DETAIL.EEG_COL_CLI_USABLE' | translate }}</th> }
               <th>CLI</th>
               <th>EI</th>
             </tr>
@@ -76,7 +76,8 @@
                 <td>@if (r.color) { <i class="swatch" [style.background]="r.color"></i> }{{ r.label }}</td>
                 <td>@if (r.key === 'ALL' || r.totalSec > 0) { {{ mmss(r.totalSec) }}@if (r.intervals > 1) { <small> ({{ r.intervals }}×)</small> } } @else { - }</td>
                 <td>@if (r.stats.usableShare !== null) { {{ r.stats.usableShare | number: '1.0-0' }}% <small>({{ r.stats.usableSamples }}/{{ r.stats.samples }})</small> } @else { - }</td>
-                @if (d.hasEegQuality) { <td>@if (r.stats.avgEegQuality !== null) { {{ r.stats.avgEegQuality | number: '1.0-0' }}% } @else { - }</td> }
+                @if (d.hasEegQuality) { <td>@if (r.stats.avgEegQuality !== null) { {{ r.stats.avgEegQuality | number: '1.0-0' }}% } @else { - }</td>
+                  <td>@if (r.stats.cliUsableShare != null) { {{ r.stats.cliUsableShare | number: '1.0-0' }}% } @else { - }</td> }
                 <td>@if (r.stats.cli !== null) { {{ r.stats.cli | number: '1.2-2' }} } @else { - }</td>
                 <td>@if (r.stats.ei !== null) { {{ r.stats.ei | number: '1.2-2' }} } @else { - }</td>
               </tr>

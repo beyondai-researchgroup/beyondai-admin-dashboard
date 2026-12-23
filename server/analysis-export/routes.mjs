@@ -114,14 +114,16 @@ export async function buildAnalysisRows(sql, researchId) {
       eeg_has_recording: !!eeg,
       eeg_baseline_complete: eeg ? eeg.baselineComplete : null,
       eeg_task_usable_share: round(eeg?.task?.usableShare ?? null),
-      // which rule decided "usable": EEG_QUALITY (eq_overall >= 90) or CONTACT_QUALITY (older recordings, contact >= 50)
+      // which rule decided "usable": EEG_QUALITY (eq_overall >= 85; for the CLI, the EEG Quality of AF3, AF4, Pz) or CONTACT_QUALITY (older recordings, contact >= 50)
       eeg_task_usable_criterion: eeg?.task?.usableCriterion ?? null,
       eeg_task_primary: round(eeg?.task?.primaryLoad ?? null),
+      eeg_task_cli_usable_share: round(eeg?.task?.cliUsableShare ?? null),
     };
     for (const phase of BASELINE_PHASES) {
       const w = eeg?.phases.find((p) => p.phase === phase);
       row[`eeg_${phase.toLowerCase()}_primary`] = round(w?.primaryLoad ?? null);
       row[`eeg_${phase.toLowerCase()}_usable_share`] = round(w?.usableShare ?? null);
+      row[`eeg_${phase.toLowerCase()}_cli_usable_share`] = round(w?.cliUsableShare ?? null);
       row[`eeg_task_over_${phase.toLowerCase()}`] = round(eeg?.ratioToBaseline?.[phase] ?? null);
     }
     row.rei_rationality = num(r?.Rationality); row.rei_experientiality = num(r?.Experientiality);

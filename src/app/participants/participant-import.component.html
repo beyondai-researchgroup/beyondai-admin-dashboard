@@ -92,6 +92,14 @@
     @if (r.participants.skippedExisting.length) {
       <p>{{ 'IMPORT.SKIPPED_COUNT' | translate: { count: r.participants.skippedExisting.length } }}</p>
     }
+    @if (r.participants.skippedDuplicateEmail?.length) {
+      <p class="dup-email">{{ 'IMPORT.SKIPPED_DUP_EMAIL' | translate: { count: r.participants.skippedDuplicateEmail!.length } }}</p>
+      <ul class="dup-email">
+        @for (d of r.participants.skippedDuplicateEmail!; track d.participantId) {
+          <li>{{ 'IMPORT.SKIPPED_DUP_EMAIL_ROW' | translate: { id: d.participantId, existing: d.existingParticipantId } }}</li>
+        }
+      </ul>
+    }
     @if (r.tasks.introAdded.length) {
       <p>{{ 'IMPORT.INTRO_ADDED_COUNT' | translate: { count: r.tasks.introAdded.length } }}</p>
     }

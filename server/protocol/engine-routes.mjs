@@ -171,12 +171,22 @@ router.post('/enroll', async (req, res) => {
     let created = null;
     for (let attempt = 0; attempt < 3 && !created; attempt++) {
       const participantId = `bk-${crypto.randomBytes(4).toString('hex')}`;
-      const ins = await sql`
-        INSERT INTO "Participant" ("ParticipantId","ResearchId","Email","Language","SelfEnrolledAt")
-        VALUES (${participantId}, ${researchId}, ${email}, ${lang}, NOW())
-        ON CONFLICT ("ResearchId","ParticipantId") DO NOTHING
-        RETURNING "Guid","ParticipantId"
-      `;
+      let ins;
+      try {
+        ins = await sql`
+          INSERT INTO "Participant" ("ParticipantId","ResearchId","Email","Language","SelfEnrolledAt")
+          VALUES (${participantId}, ${researchId}, ${email}, ${lang}, NOW())
+          ON CONFLICT ("ResearchId","ParticipantId") DO NOTHING
+          RETURNING "Guid","ParticipantId"
+        `;
+      } catch (err) {
+        // Two requests for the same address at once: the other one created the participant first (UX_Participant_ResearchEmail).
+        if (err?.code !== '23505') throw err;
+        const again = await sql`SELECT "Guid","ParticipantId" FROM "Participant" WHERE "ResearchId" = ${researchId} AND LOWER(BTRIM("Email")) = LOWER(BTRIM(${email})) LIMIT 1`;
+        if (!again.length) throw err;
+        res.json({ guid: again[0].Guid, participantId: again[0].ParticipantId, created: false });
+        return;
+      }
       if (ins.length) created = ins[0];
     }
     if (!created) {

@@ -562,6 +562,9 @@ export class ExcelImportService {
     }
 
     if (participantsSheetName) {
+      // One participant per e-mail address: a second row with an address already used in this file is refused (the server also
+      // refuses an address that an existing participant of the research already has).
+      const emailRow = new Map<string, number>();
       const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(workbook.Sheets[participantsSheetName], {
         defval: null,
       });
@@ -579,6 +582,15 @@ export class ExcelImportService {
           return;
         }
         const email = this.normalizeText(row['Email'], MAX_EMAIL_LENGTH);
+        if (email) {
+          const key = email.trim().toLowerCase();
+          const first = emailRow.get(key);
+          if (first !== undefined) {
+            issues.push({ sheet: 'Participants', row: i + 1, message: `Email "${email}" je već upisan u redu ${first} ovog fajla. Svaki ispitanik može imati samo jednu adresu.` });
+            return;
+          }
+          emailRow.set(key, i + 1);
+        }
         const rawLanguage = this.normalizeText(row['Language'], 2)?.toLowerCase() ?? null;
         if (rawLanguage !== null && rawLanguage !== 'sr' && rawLanguage !== 'en') {
           issues.push({ sheet: 'Participants', row: i + 1, message: 'Language mora biti "sr", "en" ili prazno.' });
